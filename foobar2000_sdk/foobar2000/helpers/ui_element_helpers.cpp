@@ -41,17 +41,16 @@ namespace ui_element_helpers {
 
 	ui_element_children_enumerator_ptr enumerate_children(ui_element_config::ptr cfg) {
 		service_ptr_t<ui_element> ptr;
-		if (!find(ptr,cfg->get_guid())) return NULL;
+		if (!find(ptr,cfg->get_guid())) return nullptr;
 		try {
 			return ptr->enumerate_children(cfg);
-		} catch(exception_io_data) {
-			return NULL;
+		} catch(exception_io_data const &) {
+			return nullptr;
 		}
 	}
 };
 
 void ui_element_helpers::replace_with_new_element(ui_element_instance_ptr & p_item,const GUID & p_guid,HWND p_parent,ui_element_instance_callback_ptr p_callback) {
-	auto & l_abort = fb2k::noAbort;
 	ui_element_config::ptr cfg;
 	try {
 		if (p_item.is_empty()) {
@@ -121,7 +120,7 @@ void ui_element_helpers::ui_element_edit_tools::standard_edit_context_menu(LPARA
 	}
 	
 	CMenu menu;
-	WIN32_OP( menu.CreatePopupMenu() );
+	WIN32_OP_D( menu.CreatePopupMenu() );
 
 	const GUID sourceItemGuid = p_item->get_guid();
 	const bool sourceItemEmpty = !!(sourceItemGuid == pfc::guid_null);
@@ -149,7 +148,7 @@ void ui_element_helpers::ui_element_edit_tools::standard_edit_context_menu(LPARA
 	WIN32_OP_D( menu.AppendMenu(MF_STRING | (api->is_paste_available() ? 0 : (MF_DISABLED|MF_GRAYED)),ID_PASTE,TEXT(PasteUIElementCommand)) );
 
 	unsigned custom_walk = ID_CUSTOM_BASE;
-	unsigned custom_base_host = ~0, custom_base_client = ~0;
+	unsigned custom_base_host = UINT_MAX, custom_base_client = UINT_MAX;
 
 	if (host_edit_mode_context_menu_test(p_id,pt,fromkeyboard)) {
 		menu.AppendMenu(MF_SEPARATOR,(UINT_PTR)0,TEXT(""));
@@ -305,7 +304,7 @@ bool ui_element_helpers::recurse_for_elem_config(ui_element_config::ptr root, ui
 	ui_element_children_enumerator::ptr children;
 	try {
 		children = elem->enumerate_children(root);
-	} catch(exception_io_data) {return false;}
+	} catch(exception_io_data const &) {return false;}
 	if (children.is_empty()) return false;
 	const t_size childrenTotal = children->get_count();
 	for(t_size walk = 0; walk < childrenTotal; ++walk) {
@@ -317,7 +316,7 @@ bool ui_element_helpers::recurse_for_elem_config(ui_element_config::ptr root, ui
 bool ui_element_helpers::ui_element_instance_host_base::grabTopPriorityVisibleChild(ui_element_instance_ptr & out, t_size & outWhich, double & outPriority) {
 	double bestPriority = 0;
 	ui_element_instance_ptr best;
-	t_size bestWhich = ~0;
+	t_size bestWhich = SIZE_MAX;
 	const t_size count = host_get_children_count();
 	for (t_size walk = 0; walk < count; ++walk) if (this->host_is_child_visible(walk) ) {
 		ui_element_instance_ptr item = host_get_child(walk);
@@ -334,7 +333,7 @@ bool ui_element_helpers::ui_element_instance_host_base::grabTopPriorityVisibleCh
 bool ui_element_helpers::ui_element_instance_host_base::grabTopPriorityChild(ui_element_instance_ptr & out, t_size & outWhich, double & outPriority, const GUID & subclass) {
 	double bestPriority = 0;
 	ui_element_instance_ptr best;
-	t_size bestWhich = ~0;
+	t_size bestWhich = SIZE_MAX;
 	const t_size count = host_get_children_count();
 	for (t_size walk = 0; walk < count; ++walk) {
 		ui_element_instance_ptr item = host_get_child(walk);
@@ -368,7 +367,7 @@ void ui_element_instance_standard_context_menu(service_ptr_t<ui_element_instance
 	if (p_elem->edit_mode_context_menu_test(pt, fromKeyboard)) {
 		const unsigned idBase = 1;
 		CMenu menu;
-		WIN32_OP(menu.CreatePopupMenu());
+		WIN32_OP_D(menu.CreatePopupMenu());
 		p_elem->edit_mode_context_menu_build(pt, fromKeyboard, menu, idBase);
 
 		int cmd;

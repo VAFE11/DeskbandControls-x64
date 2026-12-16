@@ -1,4 +1,4 @@
-#include "stdafx.h"
+#include "StdAfx.h"
 
 #include "mp3_utils.h"
 #include "bitreader_helper.h"
@@ -239,13 +239,13 @@ static t_uint16 grabFrameCRC(const t_uint8 * frameData, t_size sideInfoLen) {
 }
 
 t_uint16 mp3_utils::ExtractFrameCRC(const t_uint8 * frameData, t_size frameSize, TMPEGFrameInfo const & info) {
-	PFC_ASSERT( frameSize >= info.m_bytes && info.m_crc );
+	PFC_ASSERT(frameSize >= info.m_bytes && info.m_crc); (void)info; (void)frameSize;
 
 	return ((t_uint16)frameData[4] << 8) | (t_uint16)frameData[5];
 
 }
 t_uint16 mp3_utils::CalculateFrameCRC(const t_uint8 * frameData, t_size frameSize, TMPEGFrameInfo const & info) {
-	PFC_ASSERT( frameSize >= info.m_bytes && info.m_crc );
+	PFC_ASSERT(frameSize >= info.m_bytes && info.m_crc); (void)frameSize;
 
 	t_size sideInfoLen = 0;
 	if (info.m_mpegversion == MPEG_1)
@@ -273,4 +273,9 @@ bool mp3_utils::ValidateFrameCRC(const t_uint8 * frameData, t_size frameSize) {
 bool mp3_utils::ParseMPEGFrameHeader(TMPEGFrameInfo & p_info, const void * bytes, size_t bytesAvail) {
 	if (bytesAvail < 4) return false; //FAIL, not a valid frame
 	return ParseMPEGFrameHeader(p_info, reinterpret_cast<const t_uint8*>(bytes));
+}
+
+bool mp3_utils::IsValidMPEGFrameHeader(const void* fourbytes) {
+	TMPEGFrameInfo info = {};
+	return ParseMPEGFrameHeader(info, fourbytes, 4);
 }

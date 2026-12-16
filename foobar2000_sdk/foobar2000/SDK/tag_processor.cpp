@@ -1,4 +1,6 @@
-#include "foobar2000.h"
+#include "foobar2000-sdk-pch.h"
+#include "file_info_impl.h"
+#include "tag_processor.h"
 
 void tag_processor_trailing::write_id3v1(const service_ptr_t<file> & p_file,const file_info & p_info,abort_callback & p_abort)
 {
@@ -16,6 +18,27 @@ void tag_processor_trailing::write_apev2_id3v1(const service_ptr_t<file> & p_fil
 }
 
 
+t_filesize tag_processor_trailing::read_v3_(const file::ptr& file, file_info& outInfo, event_logger::ptr const& logger, abort_callback& abort) {
+	tag_processor_trailing_v3::ptr v3;
+	if (v3 &= this) return v3->read_v3(file, outInfo, logger, abort);
+	else return read_v2_(file, outInfo, abort);
+}
+
+t_filesize tag_processor_trailing::read_v2_(const file::ptr & file, file_info& outInfo, abort_callback& abort) {
+	{
+		tag_processor_trailing_v2::ptr v2;
+		if (v2 &= this) return v2->read_v2(file, outInfo, abort);
+	}
+	// no new API, emulate with old
+	try {
+		t_filesize ret = filesize_invalid;
+		this->read_ex(file, outInfo, ret, abort);
+		PFC_ASSERT(ret != filesize_invalid);
+		return ret;
+	} catch (exception_io_data const&) {
+		return filesize_invalid;
+	}
+}
 
 
 enum {
@@ -24,11 +47,6 @@ enum {
 	g_flag_apev2 = 1<<2
 };
 
-static void tagtype_list_append(pfc::string_base & p_out,const char * p_name)
-{
-	if (!p_out.is_empty()) p_out += "|";
-	p_out += p_name;
-}
 
 static void g_write_tags_ex(tag_write_callback & p_callback,unsigned p_flags,const service_ptr_t<file> & p_file,const file_info * p_info,abort_callback & p_abort) {
 	PFC_ASSERT( p_flags == 0 || p_info != 0 );
@@ -128,45 +146,51 @@ void tag_processor::read_trailing_ex(const service_ptr_t<file> & p_file,file_inf
 	tag_processor_trailing::get()->read_ex(p_file,p_info,p_tagoffset,p_abort);
 }
 
+t_filesize tag_processor::read_trailing_nothrow(const service_ptr_t<file>& p_file, file_info& p_info, abort_callback& p_abort) {
+	return tag_processor_trailing::get()->read_v2_(p_file, p_info, p_abort);
+}
+
 void tag_processor::read_id3v2(const service_ptr_t<file> & p_file,file_info & p_info,abort_callback & p_abort) {
 	tag_processor_id3v2::get()->read(p_file,p_info,p_abort);
 }
 
-void tag_processor::read_id3v2_trailing(const service_ptr_t<file> & p_file,file_info & p_info,abort_callback & p_abort)
+void tag_processor::read_id3v2_trailing(const service_ptr_t<file>& p_file, file_info& p_info, abort_callback& p_abort) {
+	if (!read_id3v2_trailing_nothrow(p_file, p_info, p_abort)) throw exception_tag_not_found();
+}
+
+bool tag_processor::read_id3v2_trailing_nothrow(const service_ptr_t<file> & p_file,file_info & p_info,abort_callback & p_abort, event_logger::ptr const& logger)
 {
 	file_info_impl id3v2, trailing;
-	bool have_id3v2 = true, have_trailing = true;
-	try {
-		read_id3v2(p_file,id3v2,p_abort);
-	} catch(exception_io_data) {
-		have_id3v2 = false;
+
+	const bool have_id3v2 = tag_processor_id3v2::get()->read_v3_(p_file, id3v2, logger, p_abort);
+    const bool have_id3v2_text = have_id3v2 && id3v2.meta_get_count() > 0;
+    
+	bool have_trailing = false;
+	if (!have_id3v2_text || !p_file->is_remote()) {
+		have_trailing = tag_processor_trailing::get()->read_v3_(p_file, trailing, logger, p_abort) != filesize_invalid;
 	}
 
-	if (have_id3v2) {
-		// Disregard empty ID3v2
-		if (id3v2.meta_get_count() == 0 && id3v2.get_replaygain().get_value_count() == 0) {
-			have_id3v2 = false;
-		}
-	}
-
-	if (!have_id3v2 || !p_file->is_remote()) try {
-		read_trailing(p_file,trailing,p_abort);
-	} catch(exception_io_data) {
-		have_trailing = false;
-	}
-
-	if (!have_id3v2 && !have_trailing) throw exception_tag_not_found();
+	if (!have_id3v2 && !have_trailing) return false;
 
 	if (have_id3v2) {
 		p_info._set_tag(id3v2);
 		if (have_trailing) p_info._add_tag(trailing);
+        if (! have_id3v2_text ) p_info.copy_meta(trailing);
 	} else {
 		p_info._set_tag(trailing);
 	}
+
+	return true;
 }
 
 void tag_processor::skip_id3v2(const service_ptr_t<file> & p_file,t_filesize & p_size_skipped,abort_callback & p_abort) {
 	tag_processor_id3v2::g_skip(p_file,p_size_skipped,p_abort);
+}
+
+t_filesize tag_processor::skip_id3v2(file::ptr const & f, abort_callback & a) {
+    t_filesize ret = 0;
+    skip_id3v2(f, ret, a);
+    return ret;
 }
 
 bool tag_processor::is_id3v1_sufficient(const file_info & p_info)

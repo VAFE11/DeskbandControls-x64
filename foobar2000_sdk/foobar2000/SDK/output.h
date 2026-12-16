@@ -5,15 +5,11 @@
 PFC_DECLARE_EXCEPTION(exception_output_device_not_found, pfc::exception, "Audio device not found")
 PFC_DECLARE_EXCEPTION(exception_output_module_not_found, exception_output_device_not_found, "Output module not found")
 PFC_DECLARE_EXCEPTION(exception_output_invalidated, pfc::exception, "Audio device invalidated")
+PFC_DECLARE_EXCEPTION(exception_output_device_in_use, pfc::exception, "Audio device in use")
+PFC_DECLARE_EXCEPTION(exception_output_unsupported_stream_format, pfc::exception, "Unsupported audio stream format")
 
-
-// =======================================================
-// IDEA BIN
-// ========
-// Accurate timing info required! get_latency NOT safe to call from any thread while it should be
-// There should be a legitimate way ( as in other than matching get_latency() against the amount of sent data ) to know when the output has finished prebuffering and started actual playback
-// Outputs should be able to handle idling : idle(abort_callback&) => while(!update()) aborter.sleep();  or optimized for specific output
-// =======================================================
+//! Output interrupted due to another application taking exclusive access to the device - do not complain to user.
+PFC_DECLARE_EXCEPTION(exception_output_interrupted, pfc::exception, "Output interrupted");
 
 //! Structure describing PCM audio data format, with basic helper functions.
 struct t_pcmspec
@@ -51,45 +47,10 @@ struct t_pcmspec
 	}
 };
 
-struct t_samplespec {
-	t_uint32 m_sample_rate;
-	t_uint32 m_channels,m_channel_config;
-
-	t_size time_to_samples(double p_time) const {PFC_ASSERT(is_valid());return (t_size)audio_math::time_to_samples(p_time,m_sample_rate);}
-	double samples_to_time(t_size p_samples) const {PFC_ASSERT(is_valid()); return audio_math::samples_to_time(p_samples,m_sample_rate);}
-
-	inline t_samplespec() {reset();}
-	inline t_samplespec(audio_chunk const & in) {fromchunk(in);}
-
-	inline void reset() {m_sample_rate = 0; m_channels = 0; m_channel_config = 0;}
-
-	inline bool operator==(const t_samplespec & p_spec2) const {
-		return m_sample_rate == p_spec2.m_sample_rate && m_channels == p_spec2.m_channels && m_channel_config == p_spec2.m_channel_config;
-	}
-
-	inline bool operator!=(const t_samplespec & p_spec2) const {
-		return !(*this == p_spec2);
-	}
-
-	inline bool is_valid() const {
-		return m_sample_rate > 0 && m_channels > 0 && audio_chunk::g_count_channels(m_channel_config) == m_channels;
-	}
-
-	static t_samplespec g_fromchunk(const audio_chunk & p_chunk) {
-		t_samplespec temp; temp.fromchunk(p_chunk); return temp;
-	}
-
-	void fromchunk(const audio_chunk & p_chunk) {
-		m_sample_rate = p_chunk.get_sample_rate();
-		m_channels = p_chunk.get_channels();
-		m_channel_config = p_chunk.get_channel_config();
-	}
-};
-
 class NOVTABLE output_device_enum_callback
 {
 public:
-	virtual void on_device(const GUID & p_guid,const char * p_name,unsigned p_name_length) = 0;
+	virtual void on_device(const GUID & p_guid,const char * p_name,unsigned p_name_length = UINT_MAX) = 0;
 };
 
 class NOVTABLE output : public service_base {
@@ -97,9 +58,12 @@ class NOVTABLE output : public service_base {
 public:
 	//! Retrieves amount of audio data queued for playback, in seconds.
 	virtual double get_latency() = 0;
-	//! Sends new samples to the device. Allowed to be called only when update() indicates that the device is ready.
+	//! Sends new samples to the device. Allowed to be called only when update() indicates that the device is ready. \n
+	//! update() should be called AGAIN after each process_samples() to know if the device is ready for more. \n
+    //! This method SHOULD NOT block, only copy passed chunk and return immediately.
 	virtual void process_samples(const audio_chunk & p_chunk) = 0;
-	//! Updates playback; queries whether the device is ready to receive new data.
+	//! Updates playback; queries whether the device is ready to receive new data. \n
+    //! This method SHOULD NOT block, only update internal state and return immediately.
 	//! @param p_ready On success, receives value indicating whether the device is ready for next process_samples() call.
 	virtual void update(bool & p_ready) = 0;
 	//! Pauses/unpauses playback.
@@ -117,9 +81,30 @@ public:
     bool is_progressing_();
     //! Helper, see output_v4::update_v2()
     size_t update_v2_();
-    //! Helper, see output_v4::get_event_trigger()
+    //! Helper, see output_v4::get_trigger_event()
     pfc::eventHandle_t get_trigger_event_();
+	//! Helper, see output_v6::process_samples_v2()
+	size_t process_samples_v2_(const audio_chunk&);
+	//! Helper, see output_v7::hint_source()
+	void hint_source_(fb2k::objRef);
 
+    //! Helper for output_entry implementation.
+    static uint32_t g_extra_flags() { return 0; }
+
+	void flush_changing_track_();
+
+	unsigned get_forced_sample_rate_();
+	unsigned get_forced_channel_mask_();
+	audio_chunk::spec_t get_forced_spec();
+
+	struct latencyInfo_t {
+		//! Exact latency between queued data and heard audio.
+		double latency;
+		//! Amount of audio actually primed for playback - usually same as latency, or 0 if !is_progressing() - or some other value in special cases. \n
+		//! This can be used instead of is_progressing() to determine progresisng state with one latency query call.
+		double hardQueued;
+	};
+	latencyInfo_t get_latency_info_();
 };
 
 class NOVTABLE output_v2 : public output {
@@ -130,7 +115,7 @@ public:
 	//! Obsolete, do not use.
 	virtual void on_track_mark() {}
 	//! Obsolete, do not use.
-	virtual void enable_fading(bool state) {}
+	virtual void enable_fading(bool) { }
 	//! Called when flushing due to manual track change rather than seek-within-track
 	virtual void flush_changing_track() {flush();}
 };
@@ -144,8 +129,8 @@ public:
 	//! Does this output require a specific sample rate? If yes, return the value, otherwise return zero. \n
 	//! Returning a nonzero will cause a resampler DSP to be injected.
 	virtual unsigned get_forced_sample_rate() { return 0; } 
-	//! Allows the output to inject specific DSPs at the end of the used chain. \n
-	//! Default implementation queries get_forced_sample_rate() and injects a resampler.
+	//! < 2.26: obsolete, do not use. \n
+	//! >= 2.26: reinstanted, can be used to add your own resamplers overriding core injected resamplers etc.
 	virtual void get_injected_dsps( dsp_chain_config & );
 };
 
@@ -155,17 +140,55 @@ class NOVTABLE output_v4 : public output_v3 {
 public:
 	//! Returns an event handle that becomes signaled once the output wants an update() call and possibly process_samples(). \n
 	//! Optional; may return pfc::eventInvalid if not available at this time or not supported. \n
-    //! If implemented, calling update() should clear the event each time.
+	//! Use the event only if update() signals that it cannot take any more data at this time. \n
 	virtual pfc::eventHandle_t get_trigger_event() {return pfc::eventInvalid;}
 	//! Returns whether the audio stream is currently being played or not. \n
-	//! Typically, for a short period of time, initially send data is not played until a sufficient amount is queued to initiate playback without glitches. \n
+	//! Typically, for a short period of time, initially sent data is not played until a sufficient amount is queued to initiate playback without glitches. \n
     //! For old outputs that do not implement this, the value can be assumed to be true.
-    virtual bool is_progressing() {return true;}
+	virtual bool is_progressing() = 0;
     
     //! Improved version of update(); returns 0 if the output isn't ready to receive any new data, otherwise an advisory number of samples - at the current stream format - that the output expects to take now. \n
     //! If the caller changes the stream format, the value is irrelevant. \n
-    //! The output may return SIZE_MAX to indicate that it can take data but does not currently have any hints to tell how much.
+    //! The output may return SIZE_MAX to indicate that it can take data but does not currently have any hints to tell how much. \n
+    //! This method SHOULD NOT block, only update output state and return immediately.
     virtual size_t update_v2();
+};
+
+//! \since 1.6
+class output_v5 : public output_v4 {
+	FB2K_MAKE_SERVICE_INTERFACE(output_v5, output_v4);
+public:
+	virtual unsigned get_forced_channel_mask() { return 0; }
+};
+
+//! \since 2.24
+class output_v6 : public output_v5 {
+	FB2K_MAKE_SERVICE_INTERFACE(output_v6, output_v5);
+public:
+	//! Extended process_samples(), allowed to read only part of the chunk if out of buffer space to take whole.
+	//! @returns Number of samples actually taken.
+	virtual size_t process_samples_v2(const audio_chunk&);
+};
+
+//! \since 2.25
+class output_v7 : public output_v6 {
+	FB2K_MAKE_SERVICE_INTERFACE(output_v7, output_v6);
+public:
+	//! Optional, gets notified about current playback metadata.
+	//! @param audioSource can be any type (metadb_handle, metadb_info_container, possibly other), use operator &= to determine type.
+	virtual void hint_source(fb2k::objRef audioSource) { (void)audioSource; }
+};
+
+//! \since 2.25.2
+class output_v8 : public output_v7 {
+	FB2K_MAKE_SERVICE_INTERFACE(output_v8, output_v7);
+public:
+	//! Returns latency info.
+	virtual latencyInfo_t get_latency_info() = 0;
+
+	// output_v8 removes the need for these two methods
+	double get_latency() override { return get_latency_info().latency; }
+	bool is_progressing() override { return get_latency_info().hardQueued > 0; }
 };
 
 
@@ -181,8 +204,10 @@ public:
 	//! For internal use by backend. Retrieves human-readable name of this output_entry implementation.
 	virtual const char * get_name() = 0;
 
+#ifdef _WIN32
 	//! Obsolete, do not use.
-	virtual void advanced_settings_popup(HWND p_parent,POINT p_menupoint) = 0;
+	virtual void advanced_settings_popup(HWND,POINT) {}
+#endif
 
 	enum {
 		flag_needs_bitdepth_config = 1 << 0,
@@ -198,6 +223,8 @@ public:
 		flag_high_latency = 1 << 5,
 		//! Low latency operation (local playback), mutually exclusive with flag_high_latency
 		flag_low_latency = 1 << 6,
+        //! When set, the output will be used in special compatibility mode: guaranteed regular update() calls, injected padding (silence) at the end of stream.
+        flag_needs_shims = 1 << 7,
 	};
 
 	virtual t_uint32 get_config_flags() = 0;
@@ -211,7 +238,17 @@ public:
 	bool get_device_name( const GUID & deviceID, pfc::string_base & out );
 
 	static bool g_find( const GUID & outputID, output_entry::ptr & outObj );
+	//! Helper, finds output of specified GUID - never returns null, throws exceptions on failure.
 	static output_entry::ptr g_find(const GUID & outputID );
+	//! Helper, finds output of specified GUID, returns null if not found.
+	static output_entry::ptr g_try_find(const GUID&);
+
+	//! Helper, uses available methods to determine if *this* device supports user bit depths.
+	bool supports_user_bit_depth(const GUID& deviceID);
+	//! Helper, uses available methods to determine this device's default bit depth.
+	uint32_t default_bit_depth(const GUID& deviceID);
+    
+    size_t device_property_(const GUID& device, const GUID& prop, size_t arg1, void* arg2, size_t arg2size);
 };
 
 //! Helper; implements output_entry for specific output class implementation. output_entry methods are forwarded to static methods of your output class. Use output_factory_t<myoutputclass> instead of using this class directly.
@@ -225,9 +262,8 @@ public:
 	void enum_devices(output_device_enum_callback & p_callback) {T::g_enum_devices(p_callback);}
 	GUID get_guid() {return T::g_get_guid();}
 	const char * get_name() {return T::g_get_name();}
-	void advanced_settings_popup(HWND p_parent,POINT p_menupoint) {T::g_advanced_settings_popup(p_parent,p_menupoint);}
-	
-	t_uint32 get_config_flags() {
+
+    t_uint32 get_config_flags() {
 		t_uint32 flags = 0;
 		if (T::g_advanced_settings_query()) flags |= output_entry::flag_needs_advanced_config;
 		if (T::g_needs_bitdepth_config()) flags |= output_entry::flag_needs_bitdepth_config;
@@ -236,6 +272,7 @@ public:
 		if (T::g_supports_multiple_streams()) flags |= output_entry::flag_supports_multiple_streams;
 		if (T::g_is_high_latency()) flags |= output_entry::flag_high_latency;
 		else flags |= output_entry::flag_low_latency;
+        flags |= T::g_extra_flags();
 		return flags;
 	}
 };
@@ -245,34 +282,66 @@ public:
 template<class T>
 class output_factory_t : public service_factory_single_t<output_entry_impl_t<T> > {};
 
-class output_impl : public output_v4 {
+//! Helper base class for output implementations. \n
+//! This is the preferred way of implementing output. \n
+//! This is NOT a public interface and its layout changes between foobar2000 SDK versions, do not assume other outputs to implement it.
+class output_impl : public output_v8 {
 protected:
-	output_impl() : m_incoming_ptr(0) {}
+	output_impl() {}
+    
+    //! Called periodically. You can update your state in this method. Can do nothing if not needed.
 	virtual void on_update() = 0;
-	//! Will never get more input than as returned by can_write_samples().
+    //! Writes an audio chunk to your output. \n
+    //! Will never get more than last can_write_samples() asked for. \n
+    //! Format being send will match last open().
 	virtual void write(const audio_chunk & p_data) = 0;
+    //! @returns How many samples write() can take at this moment. \n
+	//! It's called immediately after on_update() and can reuse value calculated in last on_update().
 	virtual t_size can_write_samples() = 0;
+    //! @returns Current latency, delay between last written sample and currently heard audio.
 	virtual t_size get_latency_samples() = 0;
+	struct latencySamples_t { size_t soft, hard; };
+	virtual latencySamples_t get_latency_samples_v2();
+    //! Flush output, after seek etc.
 	virtual void on_flush() = 0;
+    //! Flush output due to manual track change in progress. \n
+    //! Same as on_flush() by default.
 	virtual void on_flush_changing_track() {on_flush();}
-	virtual void open(t_samplespec const & p_spec) = 0;
+    //! Called before first chunk and on stream format change. \n
+    //! Following write() calls will deliver chunks in the same format as specified here.
+	virtual void open(audio_chunk::spec_t const & p_spec) = 0;
 	
-	virtual void pause(bool p_state) = 0;
-	virtual void force_play() = 0;
-	virtual void volume_set(double p_val) = 0;
+
+	//! Override this, not force_play(). \n
+	//! output_impl will defer call to on_force_play() until out of data in its buffer.
+	virtual void on_force_play() = 0;
+    
+    // base class virtual methods which derived class must also implement
+    // virtual void pause(bool p_state) = 0;
+    // virtual void volume_set(double p_val) = 0;
+	// virtual bool is_progressing() = 0;
 protected:
-	void on_need_reopen() {m_active_spec = t_samplespec();}
+	void on_need_reopen() {m_active_spec.clear(); }
 private:
-	void flush();
-	void flush_changing_track();
-	void update(bool & p_ready);
-    size_t update_v2();
-	double get_latency();
-	void process_samples(const audio_chunk & p_chunk);
+	void flush() override final;
+	void flush_changing_track() override final;
+	void update(bool & p_ready) override final;
+    size_t update_v2() override final;
+	double get_latency() override final;
+	latencyInfo_t get_latency_info() override final;
+	void process_samples(const audio_chunk & p_chunk) override final;
+	size_t process_samples_v2(const audio_chunk&) override final;
+	void force_play() override final;
+	void on_flush_internal();
+	void send_force_play();
+
+	bool queue_empty() const { return m_incoming_ptr == m_incoming.get_size(); }
 
 	pfc::array_t<audio_sample,pfc::alloc_fast_aggressive> m_incoming;
-	t_size m_incoming_ptr;
-	t_samplespec m_incoming_spec,m_active_spec;
+	size_t m_incoming_ptr = 0, m_can_write = 0;
+	audio_chunk::spec_t m_incoming_spec,m_active_spec;
+	bool m_eos = false; // EOS issued by caller / no more data expected until a flush
+	bool m_sent_force_play = false; // set if sent on_force_play()
 };
 
 
@@ -290,7 +359,8 @@ public:
 	
 	enum style_t {
 		styleScale,
-		styleArbitrary
+		styleArbitrary,
+        styleNone
 	};
 
 	virtual style_t getStyle() = 0;
@@ -311,6 +381,8 @@ class NOVTABLE output_entry_v2 : public output_entry {
 	FB2K_MAKE_SERVICE_INTERFACE(output_entry_v2, output_entry)
 public:
 	virtual bool get_volume_control(const GUID & id, volume_control::ptr & out) = 0;
+	//! Output provides timing info usable for visualization or not?
+	//! Obsolete in 2.25: better jumpy vis than none, visualization always shown
 	virtual bool hasVisualisation() = 0;
 };
 
@@ -320,6 +392,9 @@ public:
     virtual void output_devices_changed() = 0;
 protected:
     output_devices_notify() {}
+    void toggle_notify( bool );
+    void register_notify( ) {toggle_notify(true);}
+    void unregister_notify( ) {toggle_notify(false);}
 private:
 	output_devices_notify(const output_devices_notify &) = delete;
 	void operator=(const output_devices_notify &) = delete;
@@ -339,6 +414,32 @@ public:
 	virtual void set_pinned_device(const GUID & guid) = 0;
 };
 
+namespace output_props {
+	//! Arguments ignored, returns default bit depth (bits) for this device.
+	// {39FBF29B-B095-41D7-8969-58B2B64555CF}
+	static constexpr GUID default_bit_depth = { 0x39fbf29b, 0xb095, 0x41d7, { 0x89, 0x69, 0x58, 0xb2, 0xb6, 0x45, 0x55, 0xcf } };
+	// {56B5F87D-CDFD-4F36-BEF5-F7D187FC1B69}
+	//! Arguments ignored, returns maximum bit depth (bits) for this device.
+	static constexpr GUID max_bit_depth = { 0x56b5f87d, 0xcdfd, 0x4f36, { 0xbe, 0xf5, 0xf7, 0xd1, 0x87, 0xfc, 0x1b, 0x69 } };
+	//! Arguments ignored, returns 1 if device's bit depth can be set by user, false otherwise.
+	// {A4A263B8-12E9-4A20-AC4C-AEDA004D8053}
+	static constexpr GUID user_bit_depth = { 0xa4a263b8, 0x12e9, 0x4a20, { 0xac, 0x4c, 0xae, 0xda, 0x0, 0x4d, 0x80, 0x53 } };
+}
+
+//! \since 2.25
+class NOVTABLE output_entry_v4 : public output_entry_v3 {
+	FB2K_MAKE_SERVICE_INTERFACE(output_entry_v4, output_entry_v3);
+public:
+	//! Accesses extensible device-level properties.
+	//! @param device GUID of the device being accessed.
+	//! @param prop Property GUID, see output_props namespace.
+	//! @param arg1 property-specific.
+	//! @param arg2 property-specific.
+	//! @param arg2size property-specific.
+	virtual size_t device_property(const GUID& device, const GUID& prop, size_t arg1, void* arg2, size_t arg2size) = 0;
+};
+
+#ifdef FOOBAR2000_DESKTOP
 #pragma pack(push, 1)
 //! \since 1.3.5
 struct outputCoreConfig_t {
@@ -350,7 +451,7 @@ struct outputCoreConfig_t {
 	double m_buffer_length;
 	uint32_t m_flags;
 	uint32_t m_bitDepth;
-	enum { flagUseDither = 1 << 0 };
+	enum { flagUseDither = 1 << 0, flagUseFades = 1 << 1 };
 };
 #pragma pack(pop)
 
@@ -365,7 +466,8 @@ public:
 	virtual output::ptr instantiateCoreDefault(double overrideBufferLength = 0) = 0;
 	virtual void getCoreConfig( void * out, size_t outSize ) = 0;
 
-	void getCoreConfig(outputCoreConfig_t & out ) { getCoreConfig(&out, sizeof(out) ); }
+	void getCoreConfig(outputCoreConfig_t& out);
+	outputCoreConfig_t getCoreConfig();
 };
 
 //! \since 1.3.16
@@ -395,6 +497,6 @@ public:
 	service_ptr addCallback( std::function<void()> f );
 	void addCallbackPermanent( std::function<void()> f );
 };
+#endif // FOOBAR2000_DESKTOP
 
-extern const GUID output_id_null;
-extern const GUID output_id_default;
+extern const GUID output_id_default, output_id_null;

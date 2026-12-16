@@ -1,24 +1,30 @@
-#include "stdafx.h"
+#include "StdAfx.h"
 #include "cue_creator.h"
+#include "../SDK/chapterizer.h"
 
+static pfc::string8 format_meta(const file_info& p_source, const char* p_name, bool p_allow_space = true) {
+	pfc::string8 temp, ret;
+	p_source.meta_format(p_name, temp);
+	temp.replace_byte('\"', '\'');
+	uReplaceString(ret, temp, SIZE_MAX, "\x0d\x0a", 2, "\\", 1, false);
+	if (!p_allow_space) ret.replace_byte(' ', '_');
+	ret.replace_nontext_chars();
+	return ret;
+}
 
-namespace {
-
-	class format_meta
-	{
-	public:
-		format_meta(const file_info & p_source,const char * p_name,bool p_allow_space = true)
-		{
-			p_source.meta_format(p_name,m_buffer);
-			m_buffer.replace_byte('\"','\'');
-			uReplaceString(m_buffer,pfc::string8(m_buffer),pfc_infinite,"\x0d\x0a",2,"\\",1,false);
-			if (!p_allow_space) m_buffer.replace_byte(' ','_');
-			m_buffer.replace_nontext_chars();
+static replaygain_info get_global_rg(const cue_creator::t_entry_list& p_list) {
+	replaygain_info ret;
+	bool first = true;
+	for (auto& iter : p_list) {
+		if (!iter.isTrackAudio()) continue;
+		auto rg = iter.m_infos.get_replaygain();
+		if (first) {
+			ret = rg; first = false;
+		} else {
+			ret = ret.extract_common(rg);
 		}
-		inline operator const char*() const {return m_buffer;}
-	private:
-		pfc::string8_fastalloc m_buffer;
-	};
+	}
+	return ret;
 }
 
 static bool is_meta_same_everywhere(const cue_creator::t_entry_list & p_list,const char * p_meta)
@@ -26,14 +32,14 @@ static bool is_meta_same_everywhere(const cue_creator::t_entry_list & p_list,con
 	pfc::string8_fastalloc reference,temp;
 
 	bool first = true;
-	for(auto iter = p_list.first(); iter.is_valid(); ++ iter ) {
-		if ( ! iter->isTrackAudio() ) continue;
+	for(auto & iter : p_list) {
+		if ( ! iter.isTrackAudio() ) continue;
 
 		if ( first ) {
 			first = false;
-			if (!iter->m_infos.meta_format(p_meta,reference)) return false;
+			if (!iter.m_infos.meta_format(p_meta,reference)) return false;
 		} else {
-			if (!iter->m_infos.meta_format(p_meta,temp)) return false;
+			if (!iter.m_infos.meta_format(p_meta,temp)) return false;
 			if (strcmp(temp,reference)!=0) return false;
 		}
 	}
@@ -45,6 +51,9 @@ static bool is_meta_same_everywhere(const cue_creator::t_entry_list & p_list,con
 
 namespace cue_creator
 {
+	pfc::string_formatter create(const t_entry_list& p_list) {
+		pfc::string_formatter ret; create(ret, p_list); return ret;
+	}
 	void create(pfc::string_formatter & p_out,const t_entry_list & p_data)
 	{
 		if (p_data.get_count() == 0) return;
@@ -57,6 +66,8 @@ namespace cue_creator
 			comment_global =		is_meta_same_everywhere(p_data,"comment"),
 			catalog_global =		is_meta_same_everywhere(p_data,"catalog"),
 			songwriter_global =		is_meta_same_everywhere(p_data,"songwriter");
+
+		const replaygain_info rg_global = get_global_rg( p_data );
 
 		{
 			auto firstTrack = p_data.first();
@@ -73,6 +84,12 @@ namespace cue_creator
 				}
 				if (comment_global) {
 					p_out << "REM COMMENT " << format_meta(firstTrack->m_infos,"comment") << g_eol;
+				}
+				if (is_meta_same_everywhere(p_data, "discnumber")) {
+					p_out << "REM DISCNUMBER " << format_meta(firstTrack->m_infos, "discnumber") << g_eol;
+				}
+				if (is_meta_same_everywhere(p_data, "totaldiscs")) {
+					p_out << "REM TOTALDISCS " << format_meta(firstTrack->m_infos, "totaldiscs") << g_eol;
 				}
 				if (catalog_global) {
 					p_out << "CATALOG " << format_meta(firstTrack->m_infos,"catalog") << g_eol;
@@ -95,15 +112,9 @@ namespace cue_creator
 					p_out << "TITLE \"" << format_meta(firstTrack->m_infos,"album") << "\"" << g_eol;
 				}
 
-				{
-					replaygain_info::t_text_buffer rgbuffer;
-					replaygain_info rg = firstTrack->m_infos.get_replaygain();
-					if (rg.format_album_gain(rgbuffer))
-						p_out << "REM REPLAYGAIN_ALBUM_GAIN " << rgbuffer << g_eol;
-					if (rg.format_album_peak(rgbuffer))
-						p_out << "REM REPLAYGAIN_ALBUM_PEAK " << rgbuffer << g_eol;			
-				}
-
+				rg_global.for_each([&](const char* key, const char* value) {
+					p_out << "REM " << pfc::stringToUpper(key) << " " << value << g_eol;
+				});
 			}
 		}
 
@@ -130,8 +141,13 @@ namespace cue_creator
 			if (iter->m_infos.meta_find("title") != pfc_infinite)
 				p_out << "    TITLE \"" << format_meta(iter->m_infos,"title") << "\"" << g_eol;
 			
-			if (!artist_global && iter->m_infos.meta_find("artist") != pfc_infinite)
+			const bool bHaveArtist = iter->m_infos.meta_exists("artist");
+			if (!artist_global && bHaveArtist) {
 				p_out << "    PERFORMER \"" << format_meta(iter->m_infos,"artist") << "\"" << g_eol;
+			} else if (album_artist_global && !bHaveArtist) {
+				// special case: album artist set, track artist not set
+				p_out << "    PERFORMER \"\"" << g_eol;
+			}
 
 			if (!songwriter_global && iter->m_infos.meta_find("songwriter") != pfc_infinite) {
 				p_out << "    SONGWRITER \"" << format_meta(iter->m_infos,"songwriter") << "\"" << g_eol;
@@ -144,16 +160,16 @@ namespace cue_creator
 			if (!date_global && iter->m_infos.meta_find("date") != pfc_infinite) {
 				p_out << "    REM DATE " << format_meta(iter->m_infos,"date") << g_eol;
 			}
-
+			if (!comment_global && iter->m_infos.meta_exists("comment")) {
+				p_out << "    REM COMMENT " << format_meta(iter->m_infos, "comment") << g_eol;
+			}
 
 
 			{
-				replaygain_info::t_text_buffer rgbuffer;
-				replaygain_info rg = iter->m_infos.get_replaygain();
-				if (rg.format_track_gain(rgbuffer))
-					p_out << "    REM REPLAYGAIN_TRACK_GAIN " << rgbuffer << g_eol;
-				if (rg.format_track_peak(rgbuffer))
-					p_out << "    REM REPLAYGAIN_TRACK_PEAK " << rgbuffer << g_eol;			
+				const auto rg = iter->m_infos.get_replaygain().extract_delta(rg_global);
+				rg.for_each([&](const char* key, const char* value) {
+					p_out << "    REM " << pfc::stringToUpper(key) << " " << value << g_eol;
+				});
 			}
 
 			if (!iter->m_flags.is_empty()) {

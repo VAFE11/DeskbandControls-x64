@@ -1,35 +1,38 @@
-#include "pfc.h"
+﻿#include "pfc-lite.h"
+#include "pathUtils.h"
+
+static_assert(L'Ö' == 0xD6, "Compile as Unicode!!!");
 
 namespace pfc { namespace io { namespace path {
 
 #ifdef _WINDOWS
-static const string g_pathSeparators ("\\/|");
+#define KPathSeparators "\\/|"
 #else
-static const string g_pathSeparators ("/");
+#define KPathSeparators "/"
 #endif
 
 string getFileName(string path) {
-	t_size split = path.lastIndexOfAnyChar(g_pathSeparators);
-	if (split == ~0) return path;
+	t_size split = path.lastIndexOfAnyChar(KPathSeparators);
+	if (split == SIZE_MAX) return path;
 	else return path.subString(split+1);
 }
 string getFileNameWithoutExtension(string path) {
 	string fn = getFileName(path);
 	t_size split = fn.lastIndexOf('.');
-	if (split == ~0) return fn;
+	if (split == SIZE_MAX) return fn;
 	else return fn.subString(0,split);
 }
 string getFileExtension(string path) {
 	string fn = getFileName(path);
 	t_size split = fn.lastIndexOf('.');
-	if (split == ~0) return "";
+	if (split == SIZE_MAX) return "";
 	else return fn.subString(split);
 }
 string getDirectory(string filePath) {return getParent(filePath);}
 
 string getParent(string filePath) {
-	t_size split = filePath.lastIndexOfAnyChar(g_pathSeparators);
-	if (split == ~0) return "";
+	t_size split = filePath.lastIndexOfAnyChar(KPathSeparators);
+	if (split == SIZE_MAX) return "";
 #ifdef _WINDOWS
 	if (split > 0 && getIllegalNameChars().contains(filePath[split-1])) {
 		if (split + 1 < filePath.length()) return filePath.subString(0,split+1);
@@ -41,7 +44,7 @@ string getParent(string filePath) {
 string combine(string basePath,string fileName) {
 	if (basePath.length() > 0) {
 		if (!isSeparator(basePath.lastChar())) {
-			basePath += getDefaultSeparator();
+			basePath.add_byte( getDefaultSeparator() );
 		}
 		return basePath + fileName;
 	} else {
@@ -51,27 +54,55 @@ string combine(string basePath,string fileName) {
 }
 
 bool isSeparator(char c) {
-	return g_pathSeparators.indexOf(c) != ~0;
+    return strchr(KPathSeparators, c) != nullptr;
 }
 string getSeparators() {
-	return g_pathSeparators;
+	return KPathSeparators;
 }
 
-static string replaceIllegalChar(char c) {
-	switch(c) {
-		case '*':
-			return "x";
-		case '\"':
-			return "\'\'";
-		case ':':
-		case '/':
-		case '\\':
-			return "-";
-		default:
-			return "_";
+const char * charReplaceDefault(char c) {
+	switch (c) {
+	case '*':
+		return "x";
+	case '\"':
+		return "\'\'";
+	case ':':
+	case '/':
+	case '\\':
+		return "-";
+	case '?':
+		return "";
+	default:
+		return "_";
 	}
 }
-string replaceIllegalPathChars(string fn) {
+
+const char * charReplaceModern(char c) {
+	switch (c) {
+	case '*':
+		return reinterpret_cast<const char*>( u8"∗" );
+	case '\"':
+		return reinterpret_cast<const char*>( u8"''" );
+	case ':':
+		return reinterpret_cast<const char*>( u8"∶" );
+	case '/':
+		return reinterpret_cast<const char*>( u8"\u2215" );
+	case '\\':
+		return reinterpret_cast<const char*>( u8"⧵" );
+	case '?':
+		return reinterpret_cast<const char*>( u8"？" );
+	case '<':
+		return reinterpret_cast<const char*>( u8"˂" );
+	case '>':
+		return reinterpret_cast<const char*>( u8"˃" );
+	case '|':
+		return reinterpret_cast<const char*>( u8"∣" );
+	default:
+		return "_";
+	}
+}
+
+string replaceIllegalPathChars(string fn, charReplace_t replaceIllegalChar) {
 	string illegal = getIllegalNameChars();
 	string separators = getSeparators();
 	string_formatter output;
@@ -90,7 +121,7 @@ string replaceIllegalPathChars(string fn) {
 	return output.toString();
 }
 
-string replaceIllegalNameChars(string fn, bool allowWC) {
+string replaceIllegalNameChars(string fn, bool allowWC, charReplace_t replaceIllegalChar) {
 	const string illegal = getIllegalNameChars(allowWC);
 	string_formatter output;
 	for(t_size walk = 0; walk < fn.length(); ++walk) {
@@ -129,83 +160,94 @@ char getDefaultSeparator() {
 #endif
 }
 
-static const string g_illegalNameChars(g_pathSeparators
 #ifdef _WINDOWS
-									   + ":<>*?\""
+#define KIllegalNameCharsEx ":<>\""
 #else
-                                       + "*?"
+// Mac OS allows : in filenames but does funny things presenting them in Finder, so don't use it
+#define KIllegalNameCharsEx ":"
 #endif
-									   );
-    
-static const string g_illegalNameChars_noWC(g_pathSeparators
-#ifdef _WINDOWS
-									   + ":<>?\""
-#endif
-									   );
+
+#define KWildcardChars "*?"
+ 
+#define KIllegalNameChars KPathSeparators KIllegalNameCharsEx KWildcardChars
+#define KIllegalNameChars_noWC KPathSeparators KIllegalNameCharsEx
+
+static string g_illegalNameChars ( KIllegalNameChars );
+static string g_illegalNameChars_noWC ( KIllegalNameChars_noWC );
+
 string getIllegalNameChars(bool allowWC) {
 	return allowWC ? g_illegalNameChars_noWC : g_illegalNameChars;
 }
 
 #ifdef _WINDOWS
-static bool isIllegalTrailingChar(char c) {
-	switch (c) {
-	case ' ':
-	case '.':
-	case '?':
-		return true;
-	default:
-		return false;
-	}
-}
 static const char * const specialIllegalNames[] = {
 	"con", "aux", "lst", "prn", "nul", "eof", "inp", "out"
 };
+#endif // _WINDOWS
 
-enum { maxPathComponent = 255 };
-static size_t safeTruncat( const char * str, size_t maxLen ) {
-	size_t i = 0;
-	size_t ret = 0;
-	for( ; i < maxLen; ++ i ) {
-		auto d = pfc::utf8_char_len( str + ret );
-		if ( d == 0 ) break;
-		ret += d;
-	}
-	return ret;
+// Max length of a single path component, in filesystem-native units:
+// Windows: UTF-16 code units; elsewhere: UTF-8 bytes (NAME_MAX)
+#ifdef _WIN32
+static constexpr size_t maxPathComponent = 255;
+#else
+static constexpr size_t maxPathComponent = NAME_MAX;
+#endif
+
+// Cost of one code point in filesystem-native units
+static size_t nativeUnits( unsigned c, size_t utf8bytes ) {
+#ifdef _WIN32
+	std::ignore = utf8bytes;
+	return c >= 0x10000 ? 2 : 1; // surrogate pair
+#else
+    std::ignore = c;
+	return utf8bytes;
+#endif
 }
 
-static size_t utf8_length( const char * str ) {
-	size_t ret = 0;
-	for (; ++ret;) {
-		size_t d = pfc::utf8_char_len( str );
+// Returns byte length of the longest UTF-8 prefix of str fitting in budget native units
+static size_t truncateToUnits( const char * str, size_t limit, size_t * outUnits = nullptr ) {
+	size_t bytes = 0, units = 0;
+	for (;;) {
+		unsigned c;
+		const size_t d = pfc::utf8_decode_char( str + bytes, c );
 		if ( d == 0 ) break;
-		str += d;
+		const size_t u = nativeUnits( c, d );
+		if ( units + u > limit ) break;
+		units += u; bytes += d;
 	}
-	return ret;
+	if ( outUnits ) *outUnits = units;
+	return bytes;
 }
+
+static size_t countUnits( const char * str ) {
+	size_t units; truncateToUnits( str, SIZE_MAX, &units ); return units;
+}
+
 static string truncatePathComponent( string name, bool preserveExt ) {
-	
+	// UTF-8 byte count >= native unit count on every platform, so this early-out is safe
 	if (name.length() <= maxPathComponent) return name;
 	if (preserveExt) {
-		auto dot = name.lastIndexOf('.');
-		if (dot != pfc_infinite) {
-			const auto ext = name.subString(dot);
-			const auto extLen = utf8_length( ext.c_str() );
-			if (extLen < maxPathComponent) {
-				auto lim = maxPathComponent - extLen;
-				lim = safeTruncat( name.c_str(), lim );
+		const auto dot = name.lastIndexOf('.');
+		if (dot != SIZE_MAX) {
+			const size_t extUnits = countUnits( name.c_str() + dot );
+			if (extUnits < maxPathComponent) {
+				const size_t lim = truncateToUnits( name.c_str(), maxPathComponent - extUnits );
 				if (lim < dot) {
-					return name.subString(0, lim) + ext;
+					return name.subString(0, lim) + name.subString(dot);
 				}
 			}
 		}
 	}
 
-	size_t truncat = safeTruncat( name.c_str(), maxPathComponent );
-	return name.subString(0, truncat);
+	return name.subString(0, truncateToUnits( name.c_str(), maxPathComponent ));
 }
 
-#endif
-static string trailingSanity(string name, bool preserveExt) {
+static string trailingSanity(string name, bool preserveExt, const char * lstIllegal) {
+
+	const auto isIllegalTrailingChar = [lstIllegal](char c) {
+		return strchr(lstIllegal, c) != nullptr;
+	};
+
 	t_size end = name.length();
 	if (preserveExt) {
 		size_t offset = pfc::string_find_last(name.c_str(), '.');
@@ -226,7 +268,7 @@ static string trailingSanity(string name, bool preserveExt) {
 	}
 	return name;
 }
-string validateFileName(string name, bool allowWC, bool preserveExt) {
+string validateFileName(string name, bool allowWC, bool preserveExt, charReplace_t replaceIllegalChar) {
 	if (!allowWC) { // special fix for filenames that consist only of question marks
 		size_t end = name.length();
 		if (preserveExt) {
@@ -241,27 +283,34 @@ string validateFileName(string name, bool allowWC, bool preserveExt) {
 			name = string("[unnamed]") + name.subString(end);
 		}
 	}
-#ifdef _WINDOWS
+	
+	// Trailing sanity AFTER replaceIllegalNameChars
+	// replaceIllegalNameChars may remove chars exposing illegal prefix/suffix chars
+	name = replaceIllegalNameChars(name, allowWC, replaceIllegalChar);
 	if (name.length() > 0 && !allowWC) {
-		name = trailingSanity(name, preserveExt);
+		const char* lstIllegal = preserveExt ? "" : " .";
+		name = trailingSanity(name, preserveExt, lstIllegal);
 	}
-
-	name = replaceIllegalNameChars(name, allowWC);
 
 	name = truncatePathComponent(name, preserveExt);
 	
-	for( unsigned w = 0; w < _countof(specialIllegalNames); ++w ) {
-		if (pfc::stringEqualsI_ascii( name.c_str(), specialIllegalNames[w] ) ) {
+#ifdef _WINDOWS
+	for( auto p : specialIllegalNames ) {
+		if (pfc::stringEqualsI_ascii( name.c_str(), p ) ) {
 			name += "-";
 			break;
 		}
 	}
+#endif
 
+    
+    // 2026 note
+    // Attempted to perform unicodeNormalizeC / unicodeNormalizeD here to deal with macOS issues
+    // However it caused more bugs in other contexts, made FTP server deny creation of files even if underlying filesystem was OK with them
+    // Moved this stuff to a different level for now
+    
 	if (name.isEmpty()) name = "_";
 	return name;
-#else
-	return replaceIllegalNameChars(name);
-#endif
 }
 
-}}}
+}}} // namespaces

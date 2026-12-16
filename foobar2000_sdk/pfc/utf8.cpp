@@ -1,4 +1,5 @@
-#include "pfc.h"
+#include "pfc-lite.h"
+#include "string_base.h"
 
 namespace pfc {
 //utf8 stuff
@@ -17,7 +18,7 @@ namespace pfc {
 
     t_size wide_decode_char(const wchar_t * p_source,unsigned * p_out,t_size p_source_length) throw() {
         PFC_STATIC_ASSERT( sizeof( wchar_t ) == sizeof( char16_t ) || sizeof( wchar_t ) == sizeof( unsigned ) );
-        if (sizeof( wchar_t ) == sizeof( char16_t ) ) {
+        if constexpr (sizeof( wchar_t ) == sizeof( char16_t ) ) {
             return utf16_decode_char( reinterpret_cast< const char16_t *>(p_source), p_out, p_source_length );
         } else {
             if (p_source_length == 0) { * p_out = 0; return 0; }
@@ -27,7 +28,7 @@ namespace pfc {
     }
 	t_size wide_encode_char(unsigned c,wchar_t * out) throw() {
         PFC_STATIC_ASSERT( sizeof( wchar_t ) == sizeof( char16_t ) || sizeof( wchar_t ) == sizeof( unsigned ) );
-        if (sizeof( wchar_t ) == sizeof( char16_t ) ) {
+        if constexpr (sizeof( wchar_t ) == sizeof( char16_t ) ) {
             return utf16_encode_char( c, reinterpret_cast< char16_t * >(out) );
         } else {
             * out = (wchar_t) c;
@@ -35,6 +36,58 @@ namespace pfc {
         }
     }
 
+    size_t uni_decode_char(const char16_t * p_source, unsigned & p_out, size_t p_source_length) noexcept {
+        return utf16_decode_char(p_source, &p_out, p_source_length);
+    }
+    size_t uni_decode_char(const char * p_source, unsigned & p_out, size_t p_source_length) noexcept {
+        return utf8_decode_char(p_source, p_out, p_source_length);
+    }
+    size_t uni_decode_char(const wchar_t * p_source, unsigned & p_out, size_t p_source_length) noexcept {
+        if constexpr ( sizeof(wchar_t) == sizeof(char16_t)) {
+            return utf16_decode_char( reinterpret_cast<const char16_t*>(p_source), &p_out, p_source_length);
+        } else {
+            if (p_source_length > 0) {
+                unsigned c = (unsigned)*p_source;
+                if (c != 0) {
+                    p_out = c; return 1;
+                }
+            }
+            p_out = 0; return 0;
+        }
+    }
+
+    size_t uni_char_length(const char * arg) {
+        return utf8_char_len(arg);
+    }
+    size_t uni_char_length(const char16_t * arg) {
+        unsigned dontcare;
+        return utf16_decode_char(arg, &dontcare);
+    }
+    size_t uni_char_length(const wchar_t * arg) {
+        if constexpr ( sizeof(wchar_t) == sizeof(char16_t) ) {
+            unsigned dontcare;
+            return utf16_decode_char(reinterpret_cast<const char16_t*>(arg), &dontcare);
+        } else {
+            return *arg == 0 ? 0 : 1;
+        }
+    }
+    
+    size_t uni_encode_char(unsigned c, char* out) noexcept {
+        PFC_ASSERT(c != 0);
+        return utf8_encode_char(c, out);
+    }
+    size_t uni_encode_char(unsigned c, char16_t* out) noexcept {
+        PFC_ASSERT(c != 0);
+        return utf16_encode_char(c, out);
+    }
+    size_t uni_encode_char(unsigned c, wchar_t* out) noexcept {
+        PFC_ASSERT(c != 0);
+        if constexpr ( sizeof(wchar_t) == sizeof(char16_t)) {
+            return utf16_encode_char(c, reinterpret_cast<char16_t*>(out));
+        } else {
+            *out = (wchar_t)c; return 1;
+        }
+    }
 
 
 bool is_lower_ascii(const char * param)
@@ -52,15 +105,15 @@ static bool check_end_of_string(const char * ptr)
 	return !*ptr;
 }
 
-unsigned strcpy_utf8_truncate(const char * src,char * out,unsigned maxbytes)
+size_t strcpy_utf8_truncate(const char * src,char * out,size_t maxbytes)
 {
-	unsigned rv = 0 , ptr = 0;
+	size_t rv = 0 , ptr = 0;
 	if (maxbytes>0)
 	{	
 		maxbytes--;//for null
 		while(!check_end_of_string(src) && maxbytes>0)
 		{
-            unsigned delta = (unsigned)utf8_char_len(src);
+            size_t delta = utf8_char_len(src);
             if (delta>maxbytes || delta==0) break;
 			maxbytes -= delta;
             do 
@@ -74,7 +127,7 @@ unsigned strcpy_utf8_truncate(const char * src,char * out,unsigned maxbytes)
 	return rv;
 }
 
-t_size strlen_utf8(const char * p,t_size num) throw()
+t_size strlen_utf8(const char * p,t_size num) noexcept
 {
 	unsigned w;
 	t_size d;
@@ -90,7 +143,7 @@ t_size strlen_utf8(const char * p,t_size num) throw()
 	return ret;
 }
 
-t_size utf8_chars_to_bytes(const char * string,t_size count) throw()
+t_size utf8_chars_to_bytes(const char * string,t_size count) noexcept
 {
 	t_size bytes = 0;
 	while(count)

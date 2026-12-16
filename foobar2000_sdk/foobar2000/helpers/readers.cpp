@@ -1,9 +1,12 @@
 #include "StdAfx.h"
 #include "readers.h"
+#include "readers_lite.h"
 #include "fullFileBuffer.h"
 #include "fileReadAhead.h"
-
+#include <SDK/file_info_impl.h>
 #include <list>
+#include <memory>
+#include <pfc/event_std.h>
 
 t_size reader_membuffer_base::read(void * p_buffer, t_size p_bytes, abort_callback & p_abort) {
 	p_abort.check_e();
@@ -33,15 +36,17 @@ file::ptr fullFileBuffer::open(const char * path, abort_callback & abort, file::
 	file::ptr f;
 	if (hint.is_valid()) f = hint;
 	else filesystem::g_open_read(f, path, abort);
-	t_filesize fs = f->get_size(abort);
-	if (fs < sizeMax) /*rejects size-unknown too*/ {
-		try {
-			service_ptr_t<reader_bigmem_mirror> r = new service_impl_t<reader_bigmem_mirror>();
-			r->init(f, abort);
-			f = r;
-		}
-		catch (std::bad_alloc) {}
+
+	if (sizeMax != filesize_invalid) {
+		t_filesize fs = f->get_size(abort);
+		if (fs > sizeMax) return f;
 	}
+	try {
+		service_ptr_t r = new service_impl_t<reader_bigmem_mirror>();
+		r->init(f, abort);
+		f = r;
+	}
+	catch (std::bad_alloc const &) {}
 	return f;
 }
 
@@ -55,7 +60,7 @@ file::ptr fullFileBuffer::open(const char * path, abort_callback & abort, file::
 
 
 #include <memory>
-#include "rethrow.h"
+#include <exception>
 #include <pfc/synchro.h>
 #include <pfc/threads.h>
 
@@ -70,9 +75,10 @@ namespace {
 
 		pfc::array_t<uint8_t> m_buffer;
 		size_t m_bufferBegin, m_bufferEnd;
-		pfc::event m_canRead, m_canWrite;
+		pfc::event m_canRead;
+		pfc::event_std m_canWrite;
 		pfc::mutex m_guard;
-		ThreadUtils::CRethrow m_error;
+		std::exception_ptr m_error;
 		t_filesize m_seekto;
 		abort_callback_impl m_abort;
 		bool m_remote;
@@ -82,8 +88,9 @@ namespace {
 		std::list<dynInfoEntry_t> m_dynamicInfo;
 	};
 	typedef std::shared_ptr<readAheadInstance_t> readAheadInstanceRef;
-	static const t_filesize seek_reopen = (filesize_invalid-1);
-	class fileReadAhead : public file_readonly_t<file_dynamicinfo_v2> {
+	static constexpr t_filesize seek_reopen = (filesize_invalid-1);
+	class fileReadAhead : public file_readonly_t< service_multi_inherit< service_multi_inherit<file_v2, file_dynamicinfo_v2 >, stream_receive > > {
+		service_ptr m_metadata;
 	public:
 		readAheadInstanceRef m_instance;
 		~fileReadAhead() {
@@ -94,14 +101,16 @@ namespace {
 				i.m_canWrite.set_state(true);
 			}
 		}
+		service_ptr get_metadata(abort_callback&) override { return m_metadata; }
 		void initialize( file::ptr chain, size_t readAhead, abort_callback & aborter ) {
-			m_stats = chain->get_stats( aborter );
+			m_metadata = chain->get_metadata_(aborter);
+			m_stats = chain->get_stats2_( stats2_all, aborter );
 			if (!chain->get_content_type(m_contentType)) m_contentType = "";
 			m_canSeek = chain->can_seek();
 			m_position = chain->get_position( aborter );
 
 
-			auto i = std::make_shared<readAheadInstance_t>();;
+			auto i = std::make_shared<readAheadInstance_t>();
 			i->m_file = chain;
 			i->m_remote = chain->is_remote();
 			i->m_readAhead = readAhead;
@@ -127,11 +136,17 @@ namespace {
 				worker(*i);
 			} );
 		}
-		t_size read(void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+		t_size receive(void* p_buffer, t_size p_bytes, abort_callback& p_abort) override {
+			return read_internal(p_buffer, p_bytes, p_abort, true);
+		}
+		t_size read(void* p_buffer, t_size p_bytes, abort_callback& p_abort) override {
+			return read_internal(p_buffer, p_bytes, p_abort, false);
+		}
+		t_size read_internal(void * p_buffer,t_size p_bytes,abort_callback & p_abort, bool bReceive) {
 			auto & i = * m_instance;
 			size_t done = 0;
             bool initial = true;
-			while( done < p_bytes ) {
+			while( bReceive ? done == 0 : done < p_bytes ) {
                 if ( !initial ) {
                     // Do not invoke waiting with common case read with lots of data in the buffer
                     pfc::event::g_twoEventWait( i.m_canRead.get_handle(), p_abort.get_abort_event(), -1);
@@ -140,7 +155,7 @@ namespace {
 				pfc::mutexScope guard ( i.m_guard );
 				size_t got = i.m_bufferEnd - i.m_bufferBegin;
 				if (got == 0) {
-					i.m_error.rethrow();
+					if (i.m_error) std::rethrow_exception(i.m_error);
                     if ( initial && ! i.m_atEOF ) {
                         initial = false; continue; // proceed to wait for more data
                     }
@@ -158,7 +173,7 @@ namespace {
 				got -= delta;
 				m_position += delta;
 
-				if (!i.m_error.didFail() && !i.m_atEOF) {
+				if (!i.m_error && !i.m_atEOF) {
 					if ( got == 0 ) i.m_canRead.set_state( false );
                     const bool wakeUpNow = got < i.m_wakeUpThreschold;
                     // Only set the event when *crossing* the boundary
@@ -171,16 +186,16 @@ namespace {
             // FB2K_console_formatter() << "ReadAhead read: " << p_bytes << " => " << done;
 			return done;
 		}
-		t_filesize get_size(abort_callback & p_abort) {
+		t_filesize get_size(abort_callback & p_abort) override {
 			p_abort.check();
 			return m_stats.m_size;
 		}
-		t_filesize get_position(abort_callback & p_abort) {
+		t_filesize get_position(abort_callback & p_abort) override {
 			p_abort.check();
 			return m_position;
 		}
 
-		void seek(t_filesize p_position,abort_callback & p_abort) {
+		void seek(t_filesize p_position,abort_callback & p_abort) override {
 			p_abort.check();
 			if (!m_canSeek) throw exception_io_object_not_seekable();
 			if ( m_stats.m_size != filesize_invalid && p_position > m_stats.m_size ) throw exception_io_seek_out_of_range();
@@ -197,37 +212,33 @@ namespace {
 
 			seekInternal( p_position );
 		}
-		bool can_seek() {
+		bool can_seek() override {
 			return m_canSeek;
 		}
-		bool get_content_type(pfc::string_base & p_out) {
+		bool get_content_type(pfc::string_base & p_out) override {
 			if (m_contentType.length() == 0) return false;
 			p_out = m_contentType; return true;
 		}
-		t_filestats get_stats( abort_callback & p_abort ) {
+		t_filestats2 get_stats2( uint32_t, abort_callback & p_abort ) override {
 			p_abort.check();
 			return m_stats;
 				
 		}
-		t_filetimestamp get_timestamp(abort_callback & p_abort) {
-			p_abort.check();
-			return m_stats.m_timestamp;
-		}
-		bool is_remote() {
+		bool is_remote() override {
 			return m_instance->m_remote;
 		}
 
-		void reopen( abort_callback & p_abort ) {
+		void reopen( abort_callback & p_abort ) override {
 			if ( get_position( p_abort ) == 0 ) return;
 			seekInternal( seek_reopen );
 		}
 
-		bool get_static_info(class file_info & p_out) {
+		bool get_static_info(class file_info & p_out) override {
 			if ( ! m_haveStaticInfo ) return false;
 			mergeInfo(p_out, m_staticInfo);
 			return true;
 		}
-		bool is_dynamic_info_enabled() {
+		bool is_dynamic_info_enabled() override {
 			return m_instance->m_haveDynamicInfo;
 
 		}
@@ -235,32 +246,26 @@ namespace {
 			out.copy_meta(in);
 			out.overwrite_info(in);
 		}
-		bool get_dynamic_info_v2(class file_info & out, t_filesize & outOffset) {
+		bool get_dynamic_info_v2(file_info & outInfo, t_filesize & outOffset) override {
 			auto & i = * m_instance;
 			if ( ! i.m_haveDynamicInfo ) return false;
 			
 			insync( i.m_guard );
-			auto ptr = i.m_dynamicInfo.begin();
-			for ( ;; ) {
-				if ( ptr == i.m_dynamicInfo.end() ) break;
-				if ( ptr->m_offset > m_position ) break;
-				++ ptr;
-			}
-
-			if ( ptr == i.m_dynamicInfo.begin() ) return false;
-
-			auto iter = ptr; --iter;
-			mergeInfo(out, iter->m_info);
-			outOffset = iter->m_offset;
-			i.m_dynamicInfo.erase( i.m_dynamicInfo.begin(), ptr );
-
+            auto & lst = i.m_dynamicInfo;
+            if ( lst.empty() ) return false;
+            {
+                auto & elem = lst.front();
+                mergeInfo(outInfo, elem.m_info);
+                outOffset = elem.m_offset;
+            }
+            lst.pop_front();
 			return true;
 		}
 	private:
 		void seekInternal( t_filesize p_position ) {
 			auto & i = * m_instance;
 			insync( i.m_guard );
-			i.m_error.rethrow();
+			if (i.m_error) std::rethrow_exception(i.m_error);
 			i.m_bufferBegin = i.m_bufferEnd = 0;
 			i.m_canWrite.set_state(true);
 			i.m_seekto = p_position;
@@ -270,11 +275,10 @@ namespace {
 			m_position = ( p_position == seek_reopen ) ? 0 : p_position;
 		}
 		static void worker( readAheadInstance_t & i ) {
-			ThreadUtils::CRethrow err;
-			err.exec( [&i] {
+			try {
                 bool atEOF = false;
 				uint8_t* bufptr = i.m_buffer.get_ptr();
-				const size_t readAtOnceLimit = i.m_remote ? 256 : 4*1024;
+				const size_t readAtOnceLimit = i.m_remote ? 64*1024 : 256 * 1024;
 				for ( ;; ) {
 					i.m_canWrite.wait_for(-1);
 					size_t readHowMuch = 0, readOffset = 0;
@@ -309,11 +313,10 @@ namespace {
 						readHowMuch = readAtOnceLimit;
 					}
 
-					bool dynInfoGot = false;
-					dynInfoEntry_t dynInfo;
+                    std::list<dynInfoEntry_t> dynInfo;
 
 					if ( readHowMuch > 0 ) {
-						readHowMuch = i.m_file->read( bufptr + readOffset, readHowMuch, i.m_abort );
+						readHowMuch = i.m_file->receive( bufptr + readOffset, readHowMuch, i.m_abort );
 
                         if ( readHowMuch == 0 ) atEOF = true;
                         
@@ -322,12 +325,17 @@ namespace {
 							if ( dyn &= i.m_file ) {
 								file_dynamicinfo_v2::ptr dyn2;
 								if ( dyn2 &= dyn ) {
-									dynInfoGot = dyn2->get_dynamic_info_v2(dynInfo.m_info, dynInfo.m_offset);
+                                    for(;;) {
+                                        dynInfoEntry_t d;
+                                        if (!dyn2->get_dynamic_info_v2(d.m_info, d.m_offset)) break;
+                                        dynInfo.push_back( std::move(d) );
+                                    }
 								} else {
-									dynInfoGot = dyn->get_dynamic_info( dynInfo.m_info );
-									if (dynInfoGot) {
-										dynInfo.m_offset = dyn->get_position( i.m_abort );
-									}
+                                    dynInfoEntry_t d;
+                                    if (dyn->get_dynamic_info( d.m_info )) {
+                                        d.m_offset = dyn->get_position(i.m_abort);
+                                        dynInfo.push_back( std::move(d) );
+                                    }
 								}
 							}
 						}
@@ -346,23 +354,19 @@ namespace {
 						size_t got = i.m_bufferEnd - i.m_bufferBegin;
                         if ( atEOF || got >= i.m_readAhead ) i.m_canWrite.set_state(false);
 
-						if ( dynInfoGot ) {
-							i.m_dynamicInfo.push_back( std::move(dynInfo) );
-						}
+                        i.m_dynamicInfo.splice(i.m_dynamicInfo.end(), std::move(dynInfo));
 
 					}
 				}
-			} );
-
-			if ( err.didFail( ) ) {
-				pfc::mutexScope guard( i.m_guard );
-				i.m_error = err;
+			} catch (...) {
+				pfc::mutexScope guard(i.m_guard);
+				i.m_error = std::current_exception();
 				i.m_canRead.set_state(true);
 			}
 		}
 
 		bool m_canSeek;
-		t_filestats m_stats;
+		t_filestats2 m_stats;
 		pfc::string8 m_contentType;
 		t_filesize m_position;
 
@@ -375,7 +379,212 @@ namespace {
 
 
 file::ptr fileCreateReadAhead(file::ptr chain, size_t readAheadBytes, abort_callback & aborter ) {
-	auto obj = fb2k::service_new<fileReadAhead>();
+	auto obj = fb2k::service_new<fileReadAhead>(); 
 	obj->initialize( chain, readAheadBytes, aborter );
-	return obj;
+	
+	// Two paths to cast to file*, pick one explicitly to avoid compiler error
+	file_v2::ptr temp = std::move(obj);
+	return std::move(temp);
+}
+
+
+
+namespace {
+	class CFileWithMemBlock : public reader_membuffer_base {
+	public:
+		CFileWithMemBlock(fb2k::memBlockRef mem, t_filestats const& stats, const char* contentType, bool remote) {
+			m_mem = mem;
+			m_stats = stats;
+			m_stats.m_size = mem->size();
+			if (contentType != nullptr) m_contentType = contentType;
+			m_remote = remote;
+		}
+		const void* get_buffer() {
+			return m_mem->get_ptr();
+		}
+		t_size get_buffer_size() {
+			return m_mem->get_size();
+		}
+		t_filestats get_stats(abort_callback& p_abort) {
+			p_abort.check();
+			return m_stats;
+		}
+		bool get_content_type(pfc::string_base& out) {
+			if (m_contentType.is_empty()) return false;
+			out = m_contentType;
+			return true;
+		}
+		bool is_remote() {
+			return m_remote;
+		}
+	private:
+		bool m_remote;
+		fb2k::memBlockRef m_mem;
+		pfc::string8 m_contentType;
+		t_filestats m_stats;
+	};
+}
+
+file::ptr createFileWithMemBlock(fb2k::memBlock::ptr mem, t_filestats stats, const char* contentType, bool remote) {
+	return new service_impl_t< CFileWithMemBlock >(mem, stats, contentType, remote);
+}
+
+file::ptr createFileLimited(file::ptr base, t_filesize offset, t_filesize size, abort_callback& abort) {
+	return reader_limited::g_create(base, offset, size, abort);
+}
+
+file::ptr createFileBigMemMirror(file::ptr source, abort_callback& abort) {
+	if (source->is_in_memory()) return source;
+	auto r = fb2k::service_new<reader_bigmem_mirror>();
+	r->init(source, abort);
+	return r;
+}
+
+file::ptr createFileMemMirror(file::ptr source, abort_callback& abort) {
+	file::ptr ret;
+	if (!reader_membuffer_mirror::g_create(ret, source, abort)) ret = source;
+	return ret;
+}
+
+namespace {
+	class file_memMirrorAsync : public file_readonly_t< file_v2 > {
+		struct shared_t {
+			abort_callback_impl m_abort;
+			size_t m_size;
+			pfc::mutex m_sync;
+			file::ptr m_file;
+
+			pfc::bigmem m_data;
+			size_t m_dataAvailable = 0;
+
+			size_t m_triggerOffset = SIZE_MAX;
+			pfc::event m_trigger;
+		};
+		shared_t m_shared;
+
+		static void worker(shared_t& s) {
+
+			constexpr size_t tempSize = 256 * 1024;
+			auto temp = std::make_unique<uint8_t[]>(tempSize);
+
+			while (s.m_dataAvailable < s.m_size) {
+				size_t got = s.m_file->receive(temp.get(), tempSize, s.m_abort);
+				if (got == 0) break;
+
+				PFC_INSYNC(s.m_sync);
+				s.m_data.write(temp.get(), got, s.m_dataAvailable);
+
+				auto before = s.m_dataAvailable;
+				s.m_dataAvailable += got;
+				if (before < s.m_triggerOffset && s.m_dataAvailable >= s.m_triggerOffset) {
+					s.m_trigger.set_state(true);
+				}
+			}
+		}
+		t_filestats2 m_stats;
+		bool m_is_remote = false;
+		pfc::string8 m_contentType;
+		service_ptr m_metadata;
+		size_t m_position = 0;
+		fb2k::thread m_thread;
+	public:
+		~file_memMirrorAsync() {
+			m_shared.m_abort.set();
+			m_thread.waitTillDone();
+		}
+		void open(file::ptr chain, completion_notify::ptr onDone, abort_callback& a) {
+			if ( chain->get_position(a) > 0 ) chain->reopen(a);
+			m_stats = chain->get_stats2_(stats2_all, a);
+			if (m_stats.m_size > SIZE_MAX) throw pfc::exception_overflow();
+			m_is_remote = chain->is_remote();
+			m_contentType = chain->get_content_type();
+			m_metadata = chain->get_metadata_(a);
+			m_shared.m_size = (size_t)m_stats.m_size;
+			m_shared.m_file = chain;
+			m_shared.m_data.resize(m_shared.m_size);
+			auto work = [this, onDone] {
+				try {
+					worker(this->m_shared);
+				} catch (...) {}
+				this->m_shared.m_file.release();
+				if (onDone.is_valid()) onDone->on_completion(this->m_shared.m_size == this->m_shared.m_dataAvailable ? 1 : 0);
+			};
+			m_thread.startHere(work);
+		}
+
+
+		service_ptr get_metadata(abort_callback& a) override {
+			a.check();
+			return m_metadata;
+		}
+
+		t_filestats2 get_stats2(uint32_t, abort_callback& a) override {
+			a.check();
+			return m_stats;
+		}
+
+		t_filesize get_position(abort_callback& p_abort) override {
+			p_abort.check();
+			return m_position;
+		}
+		
+		void seek(t_filesize p_position, abort_callback& p_abort) override {
+			if (p_position > get_size(p_abort)) throw exception_io_seek_out_of_range();
+			m_position = (size_t)p_position;
+		}
+
+		bool can_seek() override { return true; }
+		
+		bool get_content_type(pfc::string_base& p_out) override {
+			bool rv = m_contentType.length() > 0;
+			if (rv) p_out = m_contentType;
+			return rv;
+		}
+
+		void reopen(abort_callback& p_abort) override { seek(0, p_abort); }
+
+		bool is_remote() override { return m_is_remote; }
+
+		t_size read(void* p_buffer, t_size p_bytes, abort_callback& p_abort) override {
+			auto limit = get_size(p_abort);
+			auto left = limit - m_position;
+			if (p_bytes > left) p_bytes = (size_t)left;
+
+			const auto upper = m_position + p_bytes;
+
+			auto& shared = m_shared;
+
+			{
+				PFC_INSYNC(shared.m_sync);
+				if (shared.m_dataAvailable >= upper) {
+					shared.m_data.read(p_buffer, p_bytes, m_position);
+					m_position += p_bytes;
+					return p_bytes;
+				}
+				shared.m_trigger.set_state(false);
+				shared.m_triggerOffset = upper;
+			}
+			p_abort.waitForEvent(shared.m_trigger);
+			
+			PFC_INSYNC(shared.m_sync);
+			PFC_ASSERT(shared.m_dataAvailable >= upper);
+			shared.m_data.read(p_buffer, p_bytes, m_position);
+			m_position += p_bytes;
+			return p_bytes;
+		}
+		t_filesize skip(t_filesize p_bytes, abort_callback& p_abort) override {
+			auto total = get_size(p_abort);
+			PFC_ASSERT(total >= m_position );
+			auto left = total - m_position;
+			if (p_bytes > left) p_bytes = left;
+			m_position += (size_t)p_bytes;
+			return p_bytes;
+		}
+	};
+}
+
+file::ptr createFileMemMirrorAsync(file::ptr source, completion_notify::ptr onDone, abort_callback & a) {
+	auto ret = fb2k::service_new<file_memMirrorAsync>();
+	ret->open(source, onDone, a);
+	return ret;
 }

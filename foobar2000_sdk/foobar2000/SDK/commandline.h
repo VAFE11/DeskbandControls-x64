@@ -1,3 +1,7 @@
+#pragma once
+
+#ifdef _WIN32
+//! Service for handling commandline arguments passed to foobar2000.exe
 class NOVTABLE commandline_handler : public service_base
 {
 public:
@@ -8,25 +12,36 @@ public:
 		RESULT_PROCESSED_EXPECT_FILES,//command processed, we want to takeover file urls after this command
 	};
 	virtual result on_token(const char * token)=0;
-	virtual void on_file(const char * url) {};//optional
+	virtual void on_file(const char* url) { (void)url; };//optional
 	virtual void on_files_done() {};//optional
 	virtual bool want_directories() {return false;}
 
 	FB2K_MAKE_SERVICE_INTERFACE_ENTRYPOINT(commandline_handler);
 };
 
-class commandline_handler_metadb_handle : public commandline_handler//helper 
-{
+//! Helper automatically turning passed file locations into @c metadb_handle objects (audio track references)
+class commandline_handler_metadb_handle : public commandline_handler {
 protected:
-	virtual void on_file(const char * url);
-	virtual bool want_directories() {return true;}
+	void on_file(const char * url) override final;
+	bool want_directories() override {return true;}
 public:
-	virtual result on_token(const char * token)=0;	
-	virtual void on_files_done() {};
-	
-	virtual void on_file(const metadb_handle_ptr & ptr)=0;
+	//! Override me
+	virtual result on_token(const char * token) override = 0;
+	//! Override me
+	virtual void on_files_done() override {};
+	//! Override me
+	virtual void on_file(const metadb_handle_ptr & ptr) = 0;
 };
 
+#else
+
+class NOVTABLE commandline_handler : public service_base {
+    FB2K_MAKE_SERVICE_INTERFACE_ENTRYPOINT(commandline_handler);
+public:
+    virtual bool on_token( const char * key, const char * value ) = 0;
+};
+
+#endif
 /*
 
 how commandline_handler is used:

@@ -2,21 +2,11 @@
 
 #include <functional>
 
+#include "traits.h"
+#include "bit_array.h"
+
 #define tabsize(x) ((size_t)(sizeof(x)/sizeof(*x)))
 #define PFC_TABSIZE(x) ((size_t)(sizeof(x)/sizeof(*x)))
-
-#define TEMPLATE_CONSTRUCTOR_FORWARD_FLOOD_WITH_INITIALIZER(THISCLASS,MEMBER,INITIALIZER)	\
-																																				THISCLASS() :																																														MEMBER() INITIALIZER	\
-	template<typename t_param1>																													THISCLASS(const t_param1 & p_param1) :																																								MEMBER(p_param1) INITIALIZER	\
-	template<typename t_param1,typename t_param2>																								THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2) :																																	MEMBER(p_param1,p_param2) INITIALIZER	\
-	template<typename t_param1,typename t_param2,typename t_param3>																				THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2,const t_param3 & p_param3) :																											MEMBER(p_param1,p_param2,p_param3) INITIALIZER	\
-	template<typename t_param1,typename t_param2,typename t_param3,typename t_param4>															THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2,const t_param3 & p_param3,const t_param4 & p_param4) :																				MEMBER(p_param1,p_param2,p_param3,p_param4) INITIALIZER	\
-	template<typename t_param1,typename t_param2,typename t_param3,typename t_param4,typename t_param5>											THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2,const t_param3 & p_param3,const t_param4 & p_param4,const t_param5 & p_param5) :														MEMBER(p_param1,p_param2,p_param3,p_param4,p_param5) INITIALIZER	\
-	template<typename t_param1,typename t_param2,typename t_param3,typename t_param4,typename t_param5,typename t_param6>						THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2,const t_param3 & p_param3,const t_param4 & p_param4,const t_param5 & p_param5,const t_param6 & p_param6) :							MEMBER(p_param1,p_param2,p_param3,p_param4,p_param5,p_param6) INITIALIZER	\
-	template<typename t_param1,typename t_param2,typename t_param3,typename t_param4,typename t_param5,typename t_param6, typename t_param7>	THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2,const t_param3 & p_param3,const t_param4 & p_param4,const t_param5 & p_param5,const t_param6 & p_param6,const t_param7 & p_param7) :	MEMBER(p_param1,p_param2,p_param3,p_param4,p_param5,p_param6,p_param7) INITIALIZER	\
-	template<typename t_param1,typename t_param2,typename t_param3,typename t_param4,typename t_param5,typename t_param6, typename t_param7, typename t_param8>	THISCLASS(const t_param1 & p_param1,const t_param2 & p_param2,const t_param3 & p_param3,const t_param4 & p_param4,const t_param5 & p_param5,const t_param6 & p_param6,const t_param7 & p_param7, const t_param8 & p_param8) :	MEMBER(p_param1,p_param2,p_param3,p_param4,p_param5,p_param6,p_param7, p_param8) INITIALIZER
-
-#define TEMPLATE_CONSTRUCTOR_FORWARD_FLOOD(THISCLASS,MEMBER) TEMPLATE_CONSTRUCTOR_FORWARD_FLOOD_WITH_INITIALIZER(THISCLASS,MEMBER,{})
 
 
 #ifdef _WIN32
@@ -27,6 +17,9 @@
 
 // MSVC specific - part of fb2k ABI - cannot ever change on MSVC/Windows
 
+#ifdef PFC_DECLARE_EXCEPTION
+#undef PFC_DECLARE_EXCEPTION
+#endif
 #define PFC_DECLARE_EXCEPTION(NAME,BASECLASS,DEFAULTMSG)	\
 class NAME : public BASECLASS {	\
 public:	\
@@ -64,7 +57,7 @@ namespace pfc {
 
 		const char* what() const throw() {return m_message != NULL ? m_message : "unnamed exception";}
 
-		const t_self & operator=(const t_self & p_source) {set_message(p_source.m_message);}
+        const t_self & operator=(const t_self & p_source) {set_message(p_source.m_message); return *this;}
 
 		~__exception_with_message_t() throw() {cleanup();}
 
@@ -97,7 +90,9 @@ namespace pfc {
 	template<bool val> class static_assert_t;
 	template<> class static_assert_t<true> {};
 
+#ifndef PFC_STATIC_ASSERT
 #define PFC_STATIC_ASSERT(X) { ::pfc::static_assert_t<(X)>(); }
+#endif
 
 	template<typename t_type>
 	void assert_raw_type() {static_assert_t< !traits_t<t_type>::needs_constructor && !traits_t<t_type>::needs_destructor >();}
@@ -113,26 +108,25 @@ namespace pfc {
 	}
 
 	template<typename t_type> void __unsafe__in_place_destructor_t(t_type & p_item) throw() {
-		if (traits_t<t_type>::needs_destructor) try{ p_item.~t_type(); } catch(...) {}
+		if constexpr (traits_t<t_type>::needs_destructor) try{ p_item.~t_type(); } catch(...) {}
 	}
 	
 	template<typename t_type> void __unsafe__in_place_constructor_t(t_type & p_item) {
-		if (traits_t<t_type>::needs_constructor) {
-			t_type * ret = new(&p_item) t_type;
+		if constexpr (traits_t<t_type>::needs_constructor) {
+            [[maybe_unused]] auto ret = new(&p_item) t_type;
 			PFC_ASSERT(ret == &p_item);
-            (void) ret; // suppress warning
 		}
 	}
 
 	template<typename t_type> void __unsafe__in_place_destructor_array_t(t_type * p_items, t_size p_count) throw() {
-		if (traits_t<t_type>::needs_destructor) {
+		if constexpr (traits_t<t_type>::needs_destructor) {
 			t_type * walk = p_items;
 			for(t_size n=p_count;n;--n) __unsafe__in_place_destructor_t(*(walk++));
 		}
 	}
 	
 	template<typename t_type> t_type * __unsafe__in_place_constructor_array_t(t_type * p_items,t_size p_count) {
-		if (traits_t<t_type>::needs_constructor) {
+		if constexpr (traits_t<t_type>::needs_constructor) {
 			t_size walkptr = 0;
 			try {
 				for(walkptr=0;walkptr<p_count;++walkptr) __unsafe__in_place_constructor_t(p_items[walkptr]);
@@ -151,10 +145,9 @@ namespace pfc {
 	}
 
 	template<typename t_type,typename t_copy> void __unsafe__in_place_constructor_copy_t(t_type & p_item,const t_copy & p_copyfrom) {
-		if (traits_t<t_type>::needs_constructor) {
-			t_type * ret = new(&p_item) t_type(p_copyfrom);
+		if constexpr (traits_t<t_type>::needs_constructor) {
+            [[maybe_unused]] auto ret = new(&p_item) t_type(p_copyfrom);
 			PFC_ASSERT(ret == &p_item);
-            (void) ret; // suppress warning
 		} else {
 			p_item = p_copyfrom;
 		}
@@ -187,7 +180,7 @@ namespace pfc {
 
 	template<typename t_ret,typename t_param>
 	t_ret * safe_ptr_cast(t_param * p_param) {
-		if (pfc::is_same_type<t_ret,t_param>::value) return p_param;
+		if constexpr (pfc::is_same_type<t_ret,t_param>::value) return p_param;
 		else {
 			if (p_param == NULL) return NULL;
 			else return p_param;
@@ -278,7 +271,7 @@ namespace pfc {
 
 	template<t_size p_size>
 	inline void __unsafe__swap_raw_t(void * p_object1, void * p_object2) {
-		if (p_size % sizeof(t_size) == 0) {
+		if constexpr (p_size % sizeof(t_size) == 0) {
 			swap_multi_t<t_size,p_size/sizeof(t_size)>(reinterpret_cast<t_size*>(p_object1),reinterpret_cast<t_size*>(p_object2));
 		} else {
 			swap_multi_t<t_uint8,p_size>(reinterpret_cast<t_uint8*>(p_object1),reinterpret_cast<t_uint8*>(p_object2));
@@ -287,7 +280,7 @@ namespace pfc {
 
 	template<typename T>
 	inline void swap_t(T & p_item1, T & p_item2) {
-		if (traits_t<T>::realloc_safe) {
+		if constexpr (traits_t<T>::realloc_safe) {
 			__unsafe__swap_raw_t<sizeof(T)>( reinterpret_cast<void*>( &p_item1 ), reinterpret_cast<void*>( &p_item2 ) );
 		} else {
 			T temp( std::move(p_item2) );
@@ -300,13 +293,7 @@ namespace pfc {
 	//! p_item2 value is undefined after performing a move_t. For an example, in certain cases move_t will fall back to swap_t.
 	template<typename T>
 	inline void move_t(T & p_item1, T & p_item2) {
-		typedef traits_t<T> t;
-		if (t::needs_constructor || t::needs_destructor) {
-			if (t::realloc_safe) swap_t(p_item1, p_item2);
-			else p_item1 = std::move( p_item2 );
-		} else {
-			p_item1 = std::move( p_item2 );
-		}
+		p_item1 = std::move(p_item2);
 	}
 
 	template<typename t_array>
@@ -471,14 +458,12 @@ namespace pfc {
 		}
 	}
 
-	
-
-	template<typename t_array,typename T>
-	inline t_size append_t(t_array & p_array,const T & p_item)
+	template<typename t_array, typename T>
+	inline t_size append_t(t_array & p_array, T && p_item)
 	{
 		t_size old_count = p_array.get_size();
 		p_array.set_size(old_count + 1);
-		p_array[old_count] = p_item;
+		p_array[old_count] = std::forward<T>(p_item);
 		return old_count;
 	}
 
@@ -576,11 +561,9 @@ namespace pfc {
 
 
 
-	template<typename T>
-	inline void delete_t(T* ptr) {delete ptr;}
+	inline void delete_t(auto* ptr) {delete ptr;}
 
-	template<typename T>
-	inline void delete_array_t(T* ptr) {delete[] ptr;}
+	inline void delete_array_t(auto* ptr) {delete[] ptr;}
 
 	template<typename T>
 	inline T* clone_t(T* ptr) {return new T(*ptr);}
@@ -611,40 +594,33 @@ namespace pfc {
 		v1 = add_unsigned_clipped(v1, v2);
 	}
 
-	template<typename t_src,typename t_dst>
-	void memcpy_t(t_dst* p_dst,const t_src* p_src,t_size p_count) {
+	void memcpy_t(auto* p_dst,const auto* p_src,t_size p_count) {
 		for(t_size n=0;n<p_count;n++) p_dst[n] = p_src[n];
 	}
 
-	template<typename t_dst,typename t_src>
-	void copy_array_loop_t(t_dst & p_dst,const t_src & p_src,t_size p_count) {
+	void copy_array_loop_t(auto & p_dst,const auto & p_src,t_size p_count) {
 		for(t_size n=0;n<p_count;n++) p_dst[n] = p_src[n];
 	}
 
-	template<typename t_src,typename t_dst>
-	void memcpy_backwards_t(t_dst * p_dst,const t_src * p_src,t_size p_count) {
+	void memcpy_backwards_t(auto * p_dst,const auto * p_src,t_size p_count) {
 		p_dst += p_count; p_src += p_count;
 		for(t_size n=0;n<p_count;n++) *(--p_dst) = *(--p_src);
 	}
 
-	template<typename T,typename t_val>
-	void memset_t(T * p_buffer,const t_val & p_val,t_size p_count) {
+	void memset_t(auto * p_buffer,const auto & p_val,t_size p_count) {
 		for(t_size n=0;n<p_count;n++) p_buffer[n] = p_val;
 	}
 
-	template<typename T,typename t_val>
-	void memset_t(T &p_buffer,const t_val & p_val) {
+	void memset_t(auto &p_buffer,const auto & p_val) {
 		const t_size width = pfc::array_size_t(p_buffer);
 		for(t_size n=0;n<width;n++) p_buffer[n] = p_val;
 	}
 
-	template<typename T>
-	void memset_null_t(T * p_buffer,t_size p_count) {
+	void memset_null_t(auto * p_buffer,t_size p_count) {
 		for(t_size n=0;n<p_count;n++) p_buffer[n] = 0;
 	}
 
-	template<typename T>
-	void memset_null_t(T &p_buffer) {
+	void memset_null_t(auto &p_buffer) {
 		const t_size width = pfc::array_size_t(p_buffer);
 		for(t_size n=0;n<width;n++) p_buffer[n] = 0;
 	}
@@ -656,21 +632,19 @@ namespace pfc {
 		else memcpy_t<T>(p_dst,p_src,p_count);
 	}
 
-	template<typename TVal> void memxor_t(TVal * out, const TVal * s1, const TVal * s2, t_size count) {
+	template<typename val_t> void memxor_t(val_t * out, const val_t * s1, const val_t * s2, t_size count) {
 		for(t_size walk = 0; walk < count; ++walk) out[walk] = s1[walk] ^ s2[walk];
 	}
-	static void memxor(void * target, const void * source1, const void * source2, t_size size) {
+	inline static void memxor(void * target, const void * source1, const void * source2, t_size size) {
 		memxor_t( reinterpret_cast<t_uint8*>(target), reinterpret_cast<const t_uint8*>(source1), reinterpret_cast<const t_uint8*>(source2), size);
 	}
 
-	template<typename T>
-	T* new_ptr_check_t(T* p_ptr) {
-		if (p_ptr == NULL) throw std::bad_alloc();
+	auto new_ptr_check_t(auto p_ptr) {
+		if (p_ptr == nullptr) throw std::bad_alloc();
 		return p_ptr;
 	}
 
-	template<typename T>
-	int sgn_t(const T & p_val) {
+	int sgn_t(const auto & p_val) {
 		if (p_val < 0) return -1;
 		else if (p_val > 0) return 1;
 		else return 0;
@@ -682,15 +656,15 @@ namespace pfc {
 	template<> inline const wchar_t * empty_string_t<wchar_t>() {return L"";}
 
 
-	template<typename t_type,typename t_newval>
-	t_type replace_t(t_type & p_var,const t_newval & p_newval) {
-		t_type oldval = p_var;
-		p_var = p_newval;
+	template<typename type_t, typename arg_t>
+	type_t replace_t(type_t & p_var,arg_t && p_newval) {
+		auto oldval = std::move(p_var);
+		p_var = std::forward<arg_t>(p_newval);
 		return oldval;
 	}
-	template<typename t_type>
-	t_type replace_null_t(t_type & p_var) {
-		t_type ret = p_var;
+
+	auto replace_null_t(auto & p_var) {
+		auto ret = std::move(p_var);
 		p_var = 0;
 		return ret;
 	}
@@ -702,13 +676,11 @@ namespace pfc {
 	}
 
 
-	template<typename t_array>
-	void array_rangecheck_t(const t_array & p_array,t_size p_index) {
+	void array_rangecheck_t(const auto & p_array,t_size p_index) {
 		if (p_index >= pfc::array_size_t(p_array)) throw pfc::exception_overflow();
 	}
 
-	template<typename t_array>
-	void array_rangecheck_t(const t_array & p_array,t_size p_from,t_size p_to) {
+	void array_rangecheck_t(const auto & p_array,t_size p_from,t_size p_to) {
 		if (p_from > p_to) throw pfc::exception_overflow();
 		array_rangecheck_t(p_array,p_from); array_rangecheck_t(p_array,p_to);
 	}
@@ -716,20 +688,21 @@ namespace pfc {
 	t_int32 rint32(double p_val);
 	t_int64 rint64(double p_val);
 
-
-
-	template<typename array_t, typename pred_t>
-	inline size_t remove_if_t( array_t & arr, pred_t pred ) {
+	//! Returns amount of items left.
+	inline size_t remove_if_t( auto & arr, auto pred ) {
 		const size_t inCount = arr.size();
 		size_t walk = 0;
 
-
-		for( walk = 0; walk < inCount; ++ walk ) {
+		for (;; ) {
+			if ( walk == inCount ) return inCount;
 			if ( pred(arr[walk]) ) break;
+			++ walk;
 		}
 
 		size_t total = walk;
 
+		++ walk; // already know that at walk is pred() positive
+		
 		for( ; walk < inCount; ++ walk ) {
 			if ( !pred(arr[walk] ) ) {
 				move_t(arr[total++], arr[walk]);
@@ -740,8 +713,8 @@ namespace pfc {
 		return total;
 	}
 
-	template<typename t_array>
-	inline t_size remove_mask_t(t_array & p_array,const bit_array & p_mask)//returns amount of items left
+	//! Returns amount of items left.
+	inline t_size remove_mask_t(auto & p_array,const bit_array & p_mask)
 	{
 		t_size n,count = p_array.size(), total = 0;
 
@@ -792,37 +765,19 @@ namespace pfc {
 		return ret;
 	}
 
-	template<typename t_char>
-	t_size strlen_t(const t_char * p_string,t_size p_length = ~0) {
+	t_size strlen_t(const auto * p_string,t_size p_length = SIZE_MAX) {
 		for(t_size walk = 0;;walk++) {
 			if (walk >= p_length || p_string[walk] == 0) return walk;
 		}
 	}
 
-
-	template<typename t_array>
-	class __list_to_array_enumerator {
-	public:
-		__list_to_array_enumerator(t_array & p_array) : m_walk(), m_array(p_array) {}
-		template<typename t_item>
-		void operator() (const t_item & p_item) {
-			PFC_ASSERT(m_walk < m_array.get_size());
-			m_array[m_walk++] = p_item;
-		}
-		void finalize() {
-			PFC_ASSERT(m_walk == m_array.get_size());
-		}
-	private:
-		t_size m_walk;
-		t_array & m_array;
-	};
-
-	template<typename t_list,typename t_array>
-	void list_to_array(t_array & p_array,const t_list & p_list) {
+	void list_to_array(auto & p_array,const auto & p_list) {
 		p_array.set_size(p_list.get_count());
-		__list_to_array_enumerator<t_array> enumerator(p_array);
-		p_list.enumerate(enumerator);
-		enumerator.finalize();
+        size_t walk = 0;
+        using elem_t = decltype(*p_list.begin());
+        auto cb = [&] ( const elem_t & elem ) { p_array[walk++] = elem; } ;
+        p_list.enumerate( cb );
+        PFC_ASSERT( walk == p_list.get_count() );
 	}
 
 	template<typename t_receiver>
@@ -840,8 +795,7 @@ namespace pfc {
 		p_giver.enumerate(wrapper);
 	}
 
-	template<typename t_receiver,typename t_giver>
-	void copy_list_enumerated(t_receiver & p_receiver,const t_giver & p_giver) {
+	void copy_list_enumerated(auto & p_receiver,const auto & p_giver) {
 		p_receiver.remove_all();
 		overwrite_list_enumerated(p_receiver,p_giver);
 	}
@@ -860,7 +814,8 @@ namespace pfc {
 		if (p_val > p_acc) p_acc = p_val;
 	}
 
-	t_uint64 pow_int(t_uint64 base, t_uint64 exp);
+	t_uint64 pow_int(t_uint64 base, t_uint64 exp) noexcept;
+	double exp_int(double base, int exp) noexcept;
 
 
 	template<typename t_val>
@@ -871,8 +826,10 @@ namespace pfc {
 	private:
 		t_val & v;
 	};
+	template<typename obj_t>
+	incrementScope<obj_t> autoIncrement(obj_t& v) { return incrementScope<obj_t>(v); }
 
-	inline unsigned countBits32(uint32_t i) {
+	constexpr inline unsigned countBits32(uint32_t i) {
 		const uint32_t mask = 0x11111111;
 		uint32_t acc = i & mask;
 		acc += (i >> 1) & mask;
@@ -894,24 +851,43 @@ namespace pfc {
     template<typename t_to,typename t_from>
 	void copy_array_t(t_to & p_to,const t_from & p_from);
 
-	template<typename t_array,typename t_value>
-	void fill_array_t(t_array & p_array,const t_value & p_value);
+	void fill_array_t(auto& p_array, const auto& p_value);
 
 	// Generic no-op for breakpointing stuff
 	inline void nop() {}
 
-	class onLeaving {
+	template<class T>
+	class vartoggle_t {
+		T oldval; T& var;
 	public:
-		onLeaving() {}
-		onLeaving( std::function<void () > f_ ) : f(f_) {}
-		~onLeaving() {
-			if (f) f();
+		vartoggle_t(const vartoggle_t&) = delete;
+		void operator=(const vartoggle_t&) = delete;
+		template<typename arg_t>
+		vartoggle_t(T& p_var, arg_t&& val) : var(p_var) {
+			oldval = std::move(var);
+			var = std::forward<arg_t>(val);
 		}
-		std::function<void () > f;
-	private:
-		void operator=( onLeaving const & ) = delete;
-		onLeaving( const onLeaving & ) = delete;
+		~vartoggle_t() { var = std::move(oldval); }
 	};
+
+	template<typename T, typename arg_t>
+	vartoggle_t<T> autoToggle(T& p_var, arg_t&& val) {
+		return vartoggle_t<T>(p_var, std::forward<arg_t>(val));
+	}
+
+	template<class T>
+	class vartoggle_volatile_t {
+		T oldval; volatile T& var;
+	public:
+		template<typename arg_t>
+		vartoggle_volatile_t(volatile T& p_var, arg_t && val) : var(p_var) {
+			oldval = std::move(var);
+			var = std::forward<arg_t>(val);
+		}
+		~vartoggle_volatile_t() { var = std::move(oldval); }
+	};
+
+	typedef vartoggle_t<bool> booltoggle;
 
 	template<typename obj_t>
 	class singleton {
@@ -925,9 +901,80 @@ namespace pfc {
 #define PFC_SINGLETON(X) ::pfc::singleton<X>::instance
 
 
+#ifndef PFC_CLASS_NOT_COPYABLE
 #define PFC_CLASS_NOT_COPYABLE(THISCLASSNAME,THISTYPE) \
-	private:	\
 	THISCLASSNAME(const THISTYPE&) = delete; \
 	const THISTYPE & operator=(const THISTYPE &) = delete;
 
 #define PFC_CLASS_NOT_COPYABLE_EX(THISTYPE) PFC_CLASS_NOT_COPYABLE(THISTYPE,THISTYPE)
+#endif
+
+namespace pfc {
+	t_size strlen_max_t(const auto* ptr, t_size max) noexcept {
+		PFC_ASSERT(ptr != NULL || max == 0);
+		t_size n = 0;
+		while (n < max && ptr[n] != 0) n++;
+		return n;
+	}
+
+	inline t_size strlen_max(const char* ptr, t_size max) noexcept { return strlen_max_t(ptr, max); }
+	inline t_size wcslen_max(const wchar_t* ptr, t_size max) noexcept { return strlen_max_t(ptr, max); }
+
+#ifdef _WINDOWS
+	inline t_size tcslen_max(const TCHAR* ptr, t_size max) noexcept { return strlen_max_t(ptr, max); }
+#endif
+}
+
+namespace pfc {
+	class autoScope {
+	public:
+		autoScope() {}
+		autoScope(std::function<void()>&& f) : m_cleanup(std::move(f)) {}
+
+		void increment(auto& obj) {
+			reset();
+			++obj;
+			m_cleanup = [&obj] { --obj; };
+		}
+		template<typename what_t, typename arg_t> void toggle(what_t& obj, arg_t && val) {
+			reset();
+			what_t old = obj;
+			obj = std::forward<arg_t>(val);
+			m_cleanup = [v = std::move(old), &obj]{
+				obj = std::move(v);
+			};
+		}
+		void operator=(std::function<void()>&& f) { reset(); m_cleanup = std::move(f); }
+		void operator() (std::function<void()>&& f) {reset(); m_cleanup = std::move(f); }
+
+		~autoScope() {
+			if (m_cleanup) m_cleanup();
+		}
+
+		void cancel() {
+			m_cleanup = nullptr;
+		}
+
+		void reset() noexcept {
+			if (m_cleanup) {
+				m_cleanup();
+				m_cleanup = nullptr;
+			}
+		}
+
+		autoScope(const autoScope&) = delete;
+		void operator=(const autoScope&) = delete;
+
+		operator bool() const { return !!m_cleanup; }
+	private:
+		std::function<void()> m_cleanup;
+	};
+	typedef autoScope onLeaving;
+
+    bool array_contains( const auto & array, const auto & arg ) {
+        for( auto & walk : array ) {
+            if ( walk == arg ) return true;
+        }
+        return false;
+    }
+}

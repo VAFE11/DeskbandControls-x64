@@ -1,4 +1,5 @@
-#include "pfc.h"
+#include "pfc-lite.h"
+
 
 #ifndef _WIN32
 #include <stdio.h>
@@ -6,10 +7,22 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <poll.h>
+#include <math.h>
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
+
+#ifdef __linux__
+#include <sys/eventfd.h>
+#endif
+
+#include "nix-objects.h"
+#include "string_base.h"
+#include "array.h"
+#include "debug.h"
+#include "timers.h"
+#include "filehandle.h"
 
 namespace pfc {
     void nixFormatError( string_base & str, int code ) {
@@ -57,6 +70,7 @@ namespace pfc {
         _init(code);
     }
     void exception_nix::_init(int code) {
+        PFC_ASSERT( code != EINTR );
         m_code = code;
         nixFormatError(m_msg, code);
     }
@@ -79,16 +93,14 @@ namespace pfc {
         m_fds.erase(fd);
     }
     bool fdSet::operator[] (int fd ) {
-        return m_fds.find( fd ) != m_fds.end();
+        return m_fds.contains( fd );
     }
     void fdSet::clear() {
         m_fds.clear();
     }
     
     void fdSet::operator+=( fdSet const & other ) {
-        for(auto i = other.m_fds.begin(); i != other.m_fds.end(); ++ i ) {
-            (*this) += *i;
-        }
+        for(auto i : other.m_fds) m_fds.insert(i);
     }
 
     int fdSelect::Select() {
@@ -115,16 +127,36 @@ namespace pfc {
         pfc::array_t< pollfd > v;
         v.set_size_discard( count );
         size_t walk = 0;
-        for( auto i = total.m_fds.begin(); i != total.m_fds.end(); ++ i ) {
-            const int fd = *i;
+        for( auto fd : total.m_fds) {
             auto & f = v[walk++];
             f.fd = fd;
             f.events = (Reads[fd] ? POLLIN : 0) | (Writes[fd] ? POLLOUT : 0);
             // POLLERR ignored in events, only used in revents
             f.revents = 0;
         }
-        int status = poll(v.get_ptr(), (int)count, timeOutMS);
-        if (status < 0) throw exception_nix();
+        hires_timer timer;
+        int countdown = timeOutMS;
+        if (countdown > 0) timer.start();
+        int status;
+        for ( ;; ) {
+            status = poll(v.get_ptr(), (int)count, countdown);
+            if (status >= 0) break;
+
+            int e = errno;
+            if (e == EINTR) {
+                if (countdown < 0) continue; // infinite
+                if (countdown > 0) {
+                    countdown = timeOutMS - rint32( timer.query() * 1000 );
+                    if (countdown > 0) continue;
+                }
+                // should not really get here
+                status = 0;
+                break;
+            } else {
+                throw exception_nix(e);
+            }
+            
+        }
         
         Reads.clear(); Writes.clear(); Errors.clear();
         
@@ -135,19 +167,47 @@ namespace pfc {
                 if (f.revents & POLLOUT) Writes += f.fd;
                 if (f.revents & POLLERR) Errors += f.fd;
             }
+            PFC_ASSERT( !Reads.m_fds.empty() || !Writes.m_fds.empty() || !Errors.m_fds.empty() );
         }
         
         return status;
     }
     
-    bool fdCanRead( int fd ) {
-        return fdWaitRead( fd, 0 );
+    inline bool fdCanRead_select( int fdRead ) {
+        PFC_ASSERT( fdRead < FD_SETSIZE );
+        timeval tv = {};
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(fdRead, &set);
+        
+        return select(fdRead + 1, &set, nullptr, nullptr, &tv) > 0;
     }
+    inline bool fdCanRead_poll(int fdRead) {
+        pollfd arg = {fdRead, POLLIN };
+        poll(&arg, 1, 0);
+        return (arg.revents & POLLIN) != 0;
+    }
+
+    bool fdCanRead( int fdRead ) {
+        if ( fdRead < 0 ) {
+            PFC_ASSERT( !"???" );
+            return false;
+        }
+    #ifdef __APPLE__
+        // BROKEN extremely inefficient implementation of poll() on Apple systems, avoid if possible
+        if ( fdRead < FD_SETSIZE ) {
+            return fdCanRead_select( fdRead );
+        }
+    #endif
+        return fdCanRead_poll(fdRead);
+    }
+
     bool fdCanWrite( int fd ) {
         return fdWaitWrite( fd, 0 );
     }
     
     bool fdWaitRead( int fd, double timeOutSeconds ) {
+        if ( timeOutSeconds == 0 ) return fdCanRead( fd );
         fdSelect sel; sel.Reads += fd;
         return sel.Select( timeOutSeconds ) > 0;
     }
@@ -156,39 +216,83 @@ namespace pfc {
         return sel.Select( timeOutSeconds ) > 0;
     }
     
-    nix_event::nix_event() {
-        createPipe( m_fd );
-        setNonBlocking( m_fd[0] );
-        setNonBlocking( m_fd[1] );
+    nix_event::nix_event(bool state) {
+        try {
+#ifdef __linux__
+            int fd = eventfd(state?1:0,EFD_NONBLOCK | EFD_CLOEXEC);
+            if ( fd < 0 ) throw exception_nix();
+            m_fd[0] = fd; m_fd[1] = fd;
+#else
+            createPipe( m_fd );
+            setNonBlocking( m_fd[0] );
+            setNonBlocking( m_fd[1] );
+            if ( state ) set_state(true);
+#endif
+        } catch(...) {
+            _clear(); throw;
+        }
     }
-    nix_event::~nix_event() {
-        close( m_fd[0] );
-        close( m_fd[1] );
+    void nix_event::_clear() noexcept {
+        if (m_fd[0] != -1) close(m_fd[0]);
+        if (m_fd[1] != -1 && m_fd[1] != m_fd[0]) close(m_fd[1]);
+        m_fd[0] = -1; m_fd[1] = -1;
     }
     
     void nix_event::set_state( bool state ) {
         if (state) {
+#ifdef __linux__
+            uint64_t  writeMe = 1;
+            write( m_fd[1], &writeMe, sizeof(writeMe));
+#else
             // Ensure that there is a byte in the pipe
-            if (!fdCanRead(m_fd[0] ) ) {
-                uint8_t dummy = 0;
-                write( m_fd[1], &dummy, 1);
+            if (!fdCanRead(m_fd[0])) {
+                uint8_t writeMe = 0;
+                write( m_fd[1], &writeMe, sizeof(writeMe));
             }
+#endif
         } else {
+#ifdef __linux__
+            uint64_t val;
+            read(m_fd[0], &val, sizeof(val));
+#else
             // Keep reading until clear
+            uint8_t dummy[16];
             for(;;) {
-                uint8_t dummy;
-                if (read(m_fd[0], &dummy, 1 ) != 1) break;
+                if (read(m_fd[0], dummy, sizeof(dummy) ) != sizeof(dummy)) break;
             }
+#endif
         }
     }
     
     bool nix_event::wait_for( double p_timeout_seconds ) {
         return fdWaitRead( m_fd[0], p_timeout_seconds );
     }
+    bool nix_event::is_set() {
+        return fdCanRead(m_fd[0]);
+    }
     bool nix_event::g_wait_for( int p_event, double p_timeout_seconds ) {
         return fdWaitRead( p_event, p_timeout_seconds );
     }
+    size_t nix_event::g_multiWait( const pfc::eventHandle_t * events, size_t count, double timeout ) {
+        fdSelect sel;
+        for( size_t i = 0; i < count; ++ i ) {
+            sel.Reads += events[i];
+        }
+        int state = sel.Select( timeout );
+        if (state < 0) throw exception_nix();
+        if (state == 0) return SIZE_MAX;
+        for( size_t i = 0; i < count; ++ i ) {
+            if ( sel.Reads[ events[i] ] ) return i;
+        }
+        crash(); // should not get here
+        return SIZE_MAX;
+    }
+    size_t nix_event::g_multiWait(std::initializer_list<eventHandle_t> const & arg, double timeout) {
+        return g_multiWait(arg.begin(), arg.size(), timeout);
+    }
     int nix_event::g_twoEventWait( int h1, int h2, double timeout ) {
+        PFC_ASSERT( h1 != -1 );
+        PFC_ASSERT( h2 != -1 );
         fdSelect sel;
         sel.Reads += h1;
         sel.Reads += h2;
@@ -220,6 +324,9 @@ namespace pfc {
         gettimeofday(&tv, NULL);
         return importTimeval(tv);
     }
+    tickcount_t getTickCount() {
+        return rint64(nixGetTime() * 1000.f);
+    }
     
     bool nixReadSymLink( string_base & strOut, const char * path ) {
         size_t l = 1024;
@@ -227,7 +334,7 @@ namespace pfc {
             array_t<char> buffer; buffer.set_size( l + 1 );
             ssize_t rv = (size_t) readlink(path, buffer.get_ptr(), l);
             if (rv < 0) return false;
-            if ((size_t)rv <= l) {
+            if ((size_t)rv < l) {
                 buffer.get_ptr()[rv] = 0;
                 strOut = buffer.get_ptr();
                 return true;
@@ -248,14 +355,16 @@ namespace pfc {
 #endif
     }
 
+    static int openDevRand() {
+        int ret = open("/dev/urandom", O_RDONLY);
+        if ( ret < 0 ) throw exception_nix();
+        return ret;
+    }
     void nixGetRandomData( void * outPtr, size_t outBytes ) {
 		try {
-			fileHandle randomData;
-			randomData = open("/dev/urandom", O_RDONLY);
-			if (randomData.h < 0) throw exception_nix();
+            static fileHandle randomData = openDevRand();
 			if (read(randomData.h, outPtr, outBytes) != outBytes) throw exception_nix();
-		}
-		catch (std::exception const & e) {
+		} catch (std::exception const & e) {
 			throw std::runtime_error("getRandomData failure");
 		}
     }

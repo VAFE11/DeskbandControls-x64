@@ -5,25 +5,53 @@
 
 #include <exception>
 
+#include "with_timeout.h"
+#include <semaphore>
+
 namespace ThreadUtils {
 	bool CRethrow::exec( std::function<void () > f ) throw() {
-		m_rethrow = nullptr;
+		m_exception = nullptr;
 		bool rv = false;
 		try {
 			f();
 			rv = true;
 		} catch( ... ) {
-			auto e = std::current_exception();
-			m_rethrow = [e] { std::rethrow_exception(e); };
+			m_exception = std::current_exception();
 		}  
 
 		return rv;
 	}
 
 	void CRethrow::rethrow() const {
-		if ( m_rethrow ) m_rethrow();
+		if (m_exception) std::rethrow_exception(m_exception);
 	}
 }
+
+#if 0
+namespace fb2k {
+	bool with_timeout(with_timeout_t op, double timeout) {
+		std::exception_ptr error;
+		abort_callback_impl aborter;
+		pfc::thread2 work;
+		std::binary_semaphore completed(0);
+		work.startHere(pfc::thread::argCurrentThread(), [&] {
+			try {
+				op(aborter);
+			} catch (...) {
+				error = std::current_exception();
+			}
+			completed.release();
+		});
+
+		bool ret = completed.try_acquire_for( std::chrono::duration<double>( timeout ) );
+		aborter.set();
+		work.waitTillDone();
+		if (ret && error) std::rethrow_exception(error);
+		return ret;
+	}
+}
+#endif
+
 #ifdef _WIN32
 
 #include "win32_misc.h"
@@ -72,15 +100,32 @@ namespace ThreadUtils {
 		const HANDLE handles[2] = {ev, abort.get_abort_event()};
 		MultiWait_MsgLoop(handles, 2);
 		abort.check();
+	
 	}
+	t_size MultiWaitAbortable_MsgLoop2(const HANDLE* ev, t_size evCount, abort_callback& abort) {
+		abort.check();
+		const size_t evCountEx = evCount + 1;
+		HANDLE handles1[16];
+		pfc::array_staticsize_t<HANDLE> handles2;
+		HANDLE* pHandles = handles1;
+		if (evCountEx > 16) {
+			handles2.set_size_discard(evCountEx);
+			pHandles = handles2.get_ptr();
+		}
+		pHandles[0] = abort.get_abort_event();
+		pfc::memcpy_t(pHandles + 1, ev, evCount);
+		DWORD status = MultiWait_MsgLoop(pHandles, (DWORD) evCountEx);
+		abort.check();
+		size_t ret = (size_t)(status - WAIT_OBJECT_0 - 1);
+		PFC_ASSERT(ret < evCount);
+		return ret;
+	}
+
 	t_size MultiWaitAbortable_MsgLoop(const HANDLE * ev, t_size evCount, abort_callback & abort) {
-		abort.check();
-		pfc::array_t<HANDLE> handles; handles.set_size(evCount + 1);
-		handles[0] = abort.get_abort_event();
-		pfc::memcpy_t(handles.get_ptr() + 1, ev, evCount);
-		DWORD status = MultiWait_MsgLoop(handles.get_ptr(), handles.get_count());
-		abort.check();
-		return (size_t)(status - WAIT_OBJECT_0);
+		// Retval is 1-based!
+		// Originally a bug, now kept for compatibility if someone relies on this
+		// Use MultiWaitAbortable_MsgLoop2() instead
+		return MultiWaitAbortable_MsgLoop2(ev, evCount, abort) + 1;
 	}
 
 	void SleepAbortable_MsgLoop(abort_callback & abort, DWORD timeout) {
@@ -131,6 +176,12 @@ namespace ThreadUtils {
 			}
 			now = GetTickCount();
 		}
+	}
+
+	bool pfcWaitMsgLoop(HANDLE ev, double timeout) {
+		DWORD ms = pfc::event::g_calculate_wait_time(timeout);
+		DWORD status = MultiWait_MsgLoop(&ev, 1, ms);
+		return status == WAIT_OBJECT_0;
 	}
 
 #endif // FOOBAR2000_DESKTOP_WINDOWS

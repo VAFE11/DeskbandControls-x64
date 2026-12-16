@@ -1,16 +1,10 @@
-#include "foobar2000.h"
+#include "foobar2000-sdk-pch.h"
+#include "dsp_manager.h"
 
 #ifdef FOOBAR2000_HAVE_DSP
 
 void dsp_manager::close() {
 	m_chain.remove_all();
-	m_config_changed = true;
-}
-
-void dsp_manager::set_config( const dsp_chain_config & p_data )
-{
-	//dsp_chain_config::g_instantiate(m_dsp_list,p_data);
-	m_config.copy(p_data);
 	m_config_changed = true;
 }
 
@@ -21,7 +15,7 @@ bool dsp_manager::need_track_change_mark() const {
 	return false;
 }
 
-void dsp_manager::dsp_run(t_dsp_chain::const_iterator p_iter,dsp_chunk_list * p_list,const metadb_handle_ptr & cur_file,unsigned flags,double & latency,abort_callback & p_abort)
+void dsp_manager::dsp_run(t_dsp_chain::const_iterator p_iter,dsp_chunk_list * p_list,const dsp_track_t & cur_file,unsigned flags,double & latency,abort_callback & p_abort)
 {
 	p_list->remove_bad_chunks();
 
@@ -29,7 +23,7 @@ void dsp_manager::dsp_run(t_dsp_chain::const_iterator p_iter,dsp_chunk_list * p_
 	TRACK_CODE("dsp::get_latency",latency += p_iter->m_dsp->get_latency());
 }
 
-double dsp_manager::run(dsp_chunk_list * p_list,const metadb_handle_ptr & p_cur_file,unsigned p_flags,abort_callback & p_abort) {
+double dsp_manager::run(dsp_chunk_list * p_list,const dsp_track_t & p_cur_file,unsigned p_flags,abort_callback & p_abort) {
 	TRACK_CALL_TEXT("dsp_manager::run");
 
 	try {
@@ -95,9 +89,9 @@ double dsp_manager::run(dsp_chunk_list * p_list,const metadb_handle_ptr & p_cur_
 				}
 			}
 
-			for(t_dsp_chain::iterator iter = newchain.first(); iter.is_valid(); ++iter) {
-				if (iter->m_dsp.is_empty()) {
-					if (!dsp_entry::g_instantiate(iter->m_dsp,iter->m_preset) && !dsp_entry_hidden::g_instantiate(iter->m_dsp, iter->m_preset)) uBugCheck();
+            for( auto & iter : newchain ) {
+				if (iter.m_dsp.is_empty()) {
+					if (!dsp_entry::g_instantiate(iter.m_dsp,iter.m_preset, m_creationFlags) && !dsp_entry_hidden::g_instantiate(iter.m_dsp, iter.m_preset)) uBugCheck();
 				}
 			}
 

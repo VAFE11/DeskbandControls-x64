@@ -1,9 +1,14 @@
 #pragma once
-//! Implements album_art_data.
+#include "album_art.h"
+
+//! Implements @c album_art_data.
 class album_art_data_impl : public album_art_data {
 public:
-	const void * get_ptr() const {return m_content.get_ptr();}
-	t_size get_size() const {return m_content.get_size();}
+	const void * data() const override {return m_content.get_ptr();}
+	size_t size() const override {return m_content.get_size();}
+
+	const void * get_data() const { return m_content.get_ptr(); }
+	size_t sizeget_() const { return m_content.get_size(); }
 
 	void * get_ptr() {return m_content.get_ptr();}
 	void set_size(t_size p_size) {m_content.set_size(p_size);}
@@ -15,14 +20,14 @@ public:
 
 	//! Creates an album_art_data object from picture data contained in a memory buffer.
 	static album_art_data_ptr g_create(const void * p_buffer,t_size p_bytes) {
-		service_ptr_t<album_art_data_impl> instance = new service_impl_t<album_art_data_impl>();
+		service_ptr_t instance = new service_impl_t<album_art_data_impl>();
 		instance->set_size(p_bytes);
 		memcpy(instance->get_ptr(),p_buffer,p_bytes);
 		return instance;
 	}
 	//! Creates an album_art_data object from picture data contained in a stream.
 	static album_art_data_ptr g_create(stream_reader * p_stream,t_size p_bytes,abort_callback & p_abort) {
-		service_ptr_t<album_art_data_impl> instance = new service_impl_t<album_art_data_impl>();
+		service_ptr_t instance = new service_impl_t<album_art_data_impl>();
 		instance->from_stream(p_stream,p_bytes,p_abort);
 		return instance;
 	}
@@ -32,12 +37,13 @@ private:
 };
 
 
-//! Helper - simple implementation of album_art_extractor_instance.
+//! Helper - simple implementation of @c album_art_extractor_instance.
 class album_art_extractor_instance_simple : public album_art_extractor_instance {
 public:
 	void set(const GUID & p_what,album_art_data_ptr p_content) {m_content.set(p_what,p_content);}
 	bool have_item(const GUID & p_what) {return m_content.have_item(p_what);}
 	album_art_data_ptr query(const GUID & p_what,abort_callback & p_abort) {
+		p_abort.check();
 		album_art_data_ptr temp;
 		if (!m_content.query(p_what,temp)) throw exception_album_art_not_found();
 		return temp;
@@ -46,11 +52,14 @@ public:
 	bool remove(const GUID & p_what) {
 		return m_content.remove(p_what);
 	}
+	void remove_all() {
+		m_content.remove_all();
+	}
 private:
 	pfc::map_t<GUID,album_art_data_ptr> m_content;
 };
 
-//! Helper implementation of album_art_extractor - reads album art from arbitrary file formats that comply with APEv2 tagging specification.
+//! Helper implementation of @c album_art_extractor - reads album art from arbitrary file formats that comply with APEv2 tagging specification.
 class album_art_extractor_impl_stdtags : public album_art_extractor_v2 {
 public:
 	//! @param exts Semicolon-separated list of file format extensions to support.
@@ -59,6 +68,7 @@ public:
 	}
 
 	bool is_our_path(const char * p_path,const char * p_extension) override {
+		(void)p_path;
 		return m_extensions.have_item(p_extension);
 	}
 
@@ -77,7 +87,7 @@ private:
 	const GUID m_guid;
 };
 
-//! Helper implementation of album_art_editor - edits album art from arbitrary file formats that comply with APEv2 tagging specification.
+//! Helper implementation of @c album_art_editor - edits album art from arbitrary file formats that comply with APEv2 tagging specification.
 class album_art_editor_impl_stdtags : public album_art_editor_v2 {
 public:
 	//! @param exts Semicolon-separated list of file format extensions to support.
@@ -85,11 +95,12 @@ public:
 		pfc::splitStringSimple_toList(m_extensions,';',exts);
 	}
 
-	bool is_our_path(const char * p_path,const char * p_extension) {
+	bool is_our_path(const char * p_path,const char * p_extension) override {
+		(void)p_path;
 		return m_extensions.have_item(p_extension);
 	}
 
-	album_art_editor_instance_ptr open(file_ptr p_filehint,const char * p_path,abort_callback & p_abort) {
+	album_art_editor_instance_ptr open(file_ptr p_filehint,const char * p_path,abort_callback & p_abort) override {
 		PFC_ASSERT( is_our_path(p_path, pfc::string_extension(p_path) ) );
 		file_ptr l_file ( p_filehint );
 		if (l_file.is_empty()) filesystem::g_open(l_file, p_path, filesystem::open_mode_write_existing, p_abort);
@@ -104,7 +115,7 @@ private:
 
 };
 
-//! Helper - a more advanced implementation of album_art_extractor_instance.
+//! Helper - a more advanced implementation of @c album_art_extractor_instance.
 class album_art_extractor_instance_fileref : public album_art_extractor_instance {
 public:
 	album_art_extractor_instance_fileref(file::ptr f) : m_file(f) {}
@@ -139,9 +150,10 @@ private:
 	pfc::map_t<GUID, album_art_data::ptr> m_cache;
 };
 
-//! album_art_path_list implementation helper
+//! @c album_art_path_list implementation helper
 class album_art_path_list_impl : public album_art_path_list {
 public:
+	album_art_path_list_impl(const char* single) { m_data.set_size(1); m_data[0] = single; }
 	template<typename t_in> album_art_path_list_impl(const t_in & in) {pfc::list_to_array(m_data, in);}
 	const char * get_path(t_size index) const {return m_data[index];}
 	t_size get_count() const {return m_data.get_size();}
@@ -149,9 +161,38 @@ private:
 	pfc::array_t<pfc::string8> m_data;
 };
 
-//! album_art_path_list implementation helper
+//! @c album_art_path_list implementation helper
 class album_art_path_list_dummy : public album_art_path_list {
 public:
-	const char * get_path(t_size index) const {uBugCheck();}
-	t_size get_count() const {return 0;}
+	const char * get_path(t_size) const override {FB2K_BugCheck();}
+	t_size get_count() const override {return 0;}
+};
+
+
+//! stdtags album art extractor - automatically take GUID+extensions from an input class
+template<typename input_t> class album_art_extractor_stdtags_companion : public album_art_extractor_v2 {
+public:
+	bool is_our_path(const char* p_path, const char* p_extension) override { return input_t::g_is_our_path(p_path, p_extension); }
+	GUID get_guid() override { return input_t::g_get_guid(); }
+
+	album_art_extractor_instance_ptr open(file_ptr p_filehint, const char* p_path, abort_callback& p_abort) override {
+		PFC_ASSERT(is_our_path(p_path, pfc::string_extension(p_path)));
+		file_ptr l_file(p_filehint);
+		if (l_file.is_empty()) filesystem::g_open_read(l_file, p_path, p_abort);
+		return tag_processor_album_art_utils::get()->open(l_file, p_abort);
+	}
+};
+
+//! stdtags album art editor - automatically take GUID+extensions from an input class
+template<typename input_t> class album_art_editor_stdtags_companion : public album_art_editor_v2 {
+public:
+	GUID get_guid() override { return input_t::g_get_guid(); }
+	bool is_our_path(const char* p_path, const char* p_extension) override { return input_t::g_is_our_path(p_path, p_extension); }
+
+	album_art_editor_instance_ptr open(file_ptr p_filehint, const char* p_path, abort_callback& p_abort) override {
+		PFC_ASSERT(is_our_path(p_path, pfc::string_extension(p_path)));
+		file_ptr l_file(p_filehint);
+		if (l_file.is_empty()) filesystem::g_open(l_file, p_path, filesystem::open_mode_write_existing, p_abort);
+		return tag_processor_album_art_utils::get()->edit(l_file, p_abort);
+	}
 };

@@ -4,22 +4,20 @@
 #include <string>
 #include <functional>
 #include <memory>
-#include "WTL-PP.h"
+#include "wtl-pp.h"
 
 #include "CButtonLite.h"
 
 class CEditWithButtons : public CEditPPHooks {
 public:
-	CEditWithButtons(::ATL::CMessageMap * hookMM = nullptr, int hookMMID = 0) : CEditPPHooks(hookMM, hookMMID), m_fixedWidth() {}
+	CEditWithButtons(::ATL::CMessageMap * hookMM = nullptr, int hookMMID = 0) : CEditPPHooks(hookMM, hookMMID) {}
 
-	enum {
-		MSG_CHECKCONDITIONS = WM_USER+13,
-		MSG_CHECKCONDITIONS_MAGIC1 = 0xaec66f0c,
-		MSG_CHECKCONDITIONS_MAGIC2 = 0x180c2f35,
-
-	};
+	static constexpr UINT MSG_CHECKCONDITIONS = WM_USER + 13;
+	static constexpr WPARAM MSG_CHECKCONDITIONS_MAGIC1 = 0xaec66f0c;
+	static constexpr LPARAM MSG_CHECKCONDITIONS_MAGIC2 = 0x180c2f35;
 
 	BEGIN_MSG_MAP_EX(CEditWithButtons)
+		MSG_WM_CREATE(OnCreate)
 		MSG_WM_SETFONT(OnSetFont)
 		MSG_WM_WINDOWPOSCHANGED(OnPosChanged)
 		MSG_WM_CTLCOLORBTN(OnColorBtn)
@@ -34,13 +32,16 @@ public:
 		MESSAGE_HANDLER_EX(WM_CUT, CheckConditionsTrigger)
 		MESSAGE_HANDLER_EX(WM_PASTE, CheckConditionsTrigger)
 		MESSAGE_HANDLER_EX(MSG_CHECKCONDITIONS, OnCheckConditions)
+		MESSAGE_HANDLER_EX(DarkMode::msgSetDarkMode(), OnSetDarkMode)
 		CHAIN_MSG_MAP(CEditPPHooks)
 	END_MSG_MAP()
 
-	void SubclassWindow( HWND wnd ) {
-		CEditPPHooks::SubclassWindow( wnd );
+	BOOL SubclassWindow( HWND wnd ) {
+		if (!CEditPPHooks::SubclassWindow(wnd)) return FALSE;
+		m_initialParent = GetParent();
 		this->ModifyStyle(0, WS_CLIPCHILDREN);
 		RefreshButtons();
+		return TRUE;
 	}
 	typedef std::function<void () > handler_t;
 	typedef std::function<bool (const wchar_t*) > condition_t;
@@ -49,17 +50,20 @@ public:
 	void AddClearButton( const wchar_t * clearVal = L"", bool bHandleEsc = false);
 	void AddButton( const wchar_t * str, handler_t handler, condition_t condition = nullptr, const wchar_t * drawAlternateText = nullptr );
 
-	static unsigned DefaultFixedWidth() {return GetSystemMetrics(SM_CXVSCROLL) * 3 / 4;}
-	void SetFixedWidth(unsigned fw = DefaultFixedWidth() ) {
-		m_fixedWidth = fw;
+	void SetFixedWidth(unsigned fw) {
+		m_fixedWidth = fw; m_fixedWidthAuto = false;
+		RefreshButtons();
+	}
+	void SetFixedWidth() {
+		m_fixedWidth = 0; m_fixedWidthAuto = true;
 		RefreshButtons();
 	}
 	CRect RectOfButton( const wchar_t * text );
 
 	void Invalidate() {
 		__super::Invalidate();
-		for( auto i = m_buttons.begin(); i != m_buttons.end(); ++i ) {
-			if (i->wnd != NULL) i->wnd.Invalidate();
+		for( auto & i : m_buttons ) {
+			if (i.wnd != NULL) i.wnd.Invalidate();
 		}
 	}
 	void SetShellFolderAutoComplete() {
@@ -77,6 +81,29 @@ public:
 	}
 	void RefreshConditions(const wchar_t * newText = nullptr);
 private:
+	DarkMode::param_t m_dark;
+	LRESULT OnSetDarkMode(UINT msg, WPARAM wp, LPARAM lp) {
+		auto p = DarkMode::param_t::importMsgParams({ wp,lp });
+		if (p && m_hWnd) {
+			m_dark = *p;
+			if (p->bRetro) {
+				DarkMode::ApplyRetroTheme(m_hWnd);
+			} else {
+				DarkMode::ApplyDarkThemeCtrl(m_hWnd, p->IsDark());
+			}
+			for (auto& b : m_buttons) {
+				if (b.wnd.m_hWnd) {
+					b.wnd.SendMessage(msg, wp, lp);
+				}
+			}
+		}
+		return 1;
+	}
+	int OnCreate(LPCREATESTRUCT) {
+		m_initialParent = GetParent();
+		SetMsgHandled(FALSE);
+		return 0;
+	}
 	LRESULT OnCheckConditions( UINT msg, WPARAM wp, LPARAM lp ) {
 		if ( msg == MSG_CHECKCONDITIONS && wp == MSG_CHECKCONDITIONS_MAGIC1 && lp == MSG_CHECKCONDITIONS_MAGIC2 ) {
 			this->RefreshConditions();
@@ -101,20 +128,21 @@ private:
 		SetMsgHandled(FALSE);
 		return 0;
 	}
-	int OnSetText(LPCTSTR lpstrText) {
+	int OnSetText(LPCTSTR) {
 		PostCheckConditions();
 		SetMsgHandled(FALSE);
 		return 0;
 	}
 	void OnEnable(BOOL bEnable) {
-		for( auto i = m_buttons.begin(); i != m_buttons.end(); ++ i ) {
-			if ( i->wnd != NULL ) {
-				i->wnd.EnableWindow( bEnable );
+		for( auto & i : m_buttons ) {
+			if ( i.wnd != NULL ) {
+				i.wnd.EnableWindow( bEnable );
 			}
 		}
 		SetMsgHandled(FALSE); 
 	}
 	void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags) {
+		(void)nRepCnt; (void)nFlags;
 		if (nChar == VK_TAB ) {
 			return;
 		}
@@ -122,6 +150,7 @@ private:
 		SetMsgHandled(FALSE);
 	}
 	void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags) {
+		(void)nRepCnt; (void)nFlags;
 		if ( nChar == VK_TAB ) {
 			return;
 		}
@@ -133,7 +162,7 @@ private:
 		if (m_buttons.size() == 0) return false;
 		return true;
 	}
-	UINT OnGetDlgCode(UINT, WPARAM wp, LPARAM lp) {
+	UINT OnGetDlgCode(UINT, WPARAM wp, LPARAM) {
 		if ( wp == VK_TAB && canStealTab() ) {
 			for (auto i = m_buttons.begin(); i != m_buttons.end(); ++ i ) {
 				if ( i->visible ) {
@@ -150,32 +179,26 @@ private:
 	void OnKillFocus(HWND) {
 		this->ModifyStyleEx(WS_EX_CONTROLPARENT, 0 ); SetMsgHandled(FALSE);
 	}
-	HBRUSH OnColorBtn(CDCHandle dc, CButton button) {
+	HBRUSH OnColorBtn(CDCHandle dc, CButton) {
 		if ( (this->GetStyle() & ES_READONLY) != 0 || !this->IsWindowEnabled() ) {
 			return (HBRUSH) GetParent().SendMessage( WM_CTLCOLORSTATIC, (WPARAM) dc.m_hDC, (LPARAM) m_hWnd );
 		} else {
 			return (HBRUSH) GetParent().SendMessage( WM_CTLCOLOREDIT, (WPARAM) dc.m_hDC, (LPARAM) m_hWnd );
 		}
 	}
-	void OnPosChanged(LPWINDOWPOS lpWndPos) {
+	void OnPosChanged(LPWINDOWPOS) {
 		Layout(); SetMsgHandled(FALSE);
 	}
 	
 	struct Button_t {
 		std::wstring title, titleDraw;
 		handler_t handler;
-		std::shared_ptr<CButtonLite> buttonImpl;
-		CWindow wnd;
+		CButtonLite wnd;
 		bool visible;
 		condition_t condition;
 	};
-	void OnSetFont(CFontHandle font, BOOL bRedraw) {
-		CRect rc;
-		if (GetClientRect(&rc)) {
-			Layout(rc.Size(), font);
-		}
-		SetMsgHandled(FALSE);
-	}
+	
+	void OnSetFont(CFontHandle font, BOOL bRedraw);
 
 	void RefreshButtons() {
 		if ( m_hWnd != NULL && m_buttons.size() > 0 ) {
@@ -192,7 +215,11 @@ private:
 		return (GetKeyState(VK_SHIFT) & 0x8000) ? true : false;
 	}
 	CWindow FindDialog() {
-		return GetParent(); 
+		// Return a window that we can send WM_NEXTDLGCTL to
+		// PROBLEM: There is no clear way of obtaining one - something in our GetParent() hierarchy is usually a dialog, but we don't know which one
+		// Assume our initial parent window to be the right thing to talk to
+		PFC_ASSERT(m_initialParent != NULL);
+		return m_initialParent;
 	}
 	void TabFocusThis(HWND wnd) {
 		FindDialog().PostMessage(WM_NEXTDLGCTL, (WPARAM) wnd, TRUE );
@@ -207,7 +234,9 @@ private:
 	void Layout(CSize size, CFontHandle fontSetMe);
 	unsigned MeasureButton(Button_t const & button );
 
-	unsigned m_fixedWidth;
+	unsigned m_fixedWidth = 0;
+	bool m_fixedWidthAuto = false;
 	std::list< Button_t > m_buttons;
 	bool m_hasAutoComplete = false;
+	CWindow m_initialParent;
 };

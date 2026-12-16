@@ -1,5 +1,8 @@
 #pragma once
 
+#include "ref_counter.h"
+#include "com_ptr_t.h"
+
 namespace pfc {
 	BOOL winFormatSystemErrorMessage(pfc::string_base & p_out,DWORD p_code);
 
@@ -26,29 +29,9 @@ namespace pfc {
 	HWND findOwningPopup(HWND wnd);
 }
 
-
-
-class format_win32_error {
-public:
-	format_win32_error(DWORD p_code);
-
-	const char * get_ptr() const {return m_buffer.get_ptr();}
-	operator const char*() const {return m_buffer.get_ptr();}
-private:
-	pfc::string8 m_buffer;
-};
-
-class format_hresult {
-public:
-	format_hresult(HRESULT p_code);
-	format_hresult(HRESULT p_code, const char * msgOverride);
-
-	const char * get_ptr() const {return m_buffer.get_ptr();}
-	operator const char*() const {return m_buffer.get_ptr();}
-private:
-	void stamp_hex(HRESULT p_code);
-	pfc::string_formatter m_buffer;
-};
+pfc::string8 format_win32_error(DWORD code);
+pfc::string8 format_hresult(HRESULT code);
+pfc::string8 format_hresult(HRESULT code, const char * msgOverride);
 
 class exception_win32 : public std::exception {
 public:
@@ -156,7 +139,9 @@ public:
 
 	//! Returns true when signaled, false on timeout
 	bool wait_for(double p_timeout_seconds) {return g_wait_for(get(),p_timeout_seconds);}
-	
+    void wait() { wait_for(-1); }
+    void wait_and_clear() { wait(); set_state(false); }
+    
 	static DWORD g_calculate_wait_time(double p_seconds);
 
 	//! Returns true when signaled, false on timeout
@@ -168,12 +153,29 @@ public:
     // Two-wait event functions, return 0 on timeout, 1 on evt1 set, 2 on evt2 set
     static int g_twoEventWait( win32_event & ev1, win32_event & ev2, double timeout );
     static int g_twoEventWait( HANDLE ev1, HANDLE ev2, double timeout );
+
+	// Multi-wait. Returns SIZE_MAX on timeout, 0 based event index if either event becomes set.
+	static size_t g_multiWait(const HANDLE* events, size_t count, double timeout);
+    static size_t g_multiWait( std::initializer_list<HANDLE> const & arg, double timeout );
 private:
 	win32_event(const win32_event&) = delete;
 	void operator=(const win32_event &) = delete;
 
 	HANDLE m_handle;
 };
+
+namespace pfc {
+	typedef HANDLE eventHandle_t;
+
+	static constexpr eventHandle_t eventInvalid = NULL;
+
+	class event : public win32_event {
+	public:
+		event(bool initial = false) { create(true, initial); }
+
+		HANDLE get_handle() const { return win32_event::get(); }
+	};
+}
 
 void uSleepSeconds(double p_time,bool p_alertable);
 
@@ -223,30 +225,27 @@ private:
 	HGDIOBJ m_obj;
 };
 
+// WARNING: Windows is known to truncate the coordinates to float32 internally instead of retaining original int
+// With large values, this OffsetWindowOrgEx behaves erratically
 class OffsetWindowOrgScope {
 public:
-	OffsetWindowOrgScope(HDC dc, const POINT & pt) throw() : m_dc(dc), m_pt(pt) {
+	OffsetWindowOrgScope(HDC dc, const POINT & pt) noexcept : m_dc(dc), m_pt(pt) {
 		OffsetWindowOrgEx(m_dc, m_pt.x, m_pt.y, NULL);
 	}
-	~OffsetWindowOrgScope() throw() {
+	~OffsetWindowOrgScope() noexcept {
 		OffsetWindowOrgEx(m_dc, -m_pt.x, -m_pt.y, NULL);
 	}
-
 private:
 	const HDC m_dc;
 	const POINT m_pt;
 };
 class DCStateScope {
 public:
-	DCStateScope(HDC p_dc) throw() : m_dc(p_dc) {
-		m_state = SaveDC(m_dc);
-	}
-	~DCStateScope() throw() {
-		RestoreDC(m_dc,m_state);
-	}
+	DCStateScope(HDC p_dc) noexcept : m_dc(p_dc), m_state(SaveDC(p_dc)) {}
+	~DCStateScope() noexcept { RestoreDC(m_dc,m_state); }
 private:
 	const HDC m_dc;
-	int m_state;
+	const int m_state;
 };
 #endif // #ifdef PFC_WINDOWS_DESKTOP_APP
 
@@ -262,7 +261,7 @@ private:
 #ifdef PFC_WINDOWS_DESKTOP_APP
 
 // Same format as _WIN32_WINNT macro.
-WORD GetWindowsVersionCode() throw();
+WORD GetWindowsVersionCode() noexcept;
 
 #endif
 
@@ -284,6 +283,13 @@ protected:
 private:
 	pfc::refcounter m_refcounter;
 };
+
+namespace pfc {
+	template<class class_t, typename ... arg_t>
+	pfc::com_ptr_t<class_t> comNew(arg_t && ... arg) {
+		return new ::ImplementCOMRefCounter<class_t>(std::forward<arg_t>(arg) ...);
+	}
+}
 
 
 
@@ -333,9 +339,13 @@ namespace pfc {
 #ifdef PFC_WINDOWS_DESKTOP_APP
 	void winSetThreadDescription(HANDLE hThread, const wchar_t * desc);
 
-#if PFC_DEBUG
-#define PFC_SET_THREAD_DESCRIPTION(msg) ::pfc::winSetThreadDescription(GetCurrentThread(), L##msg);
-#define PFC_SET_THREAD_DESCRIPTION_SUPPORTED
-#endif // PFC_DEBUG
+	pfc::string8 format_window(HWND wnd);
+	pfc::string8 format_windowStyle(DWORD);
 #endif // PFC_WINDOWS_DESKTOP_APP
+
+	int winNaturalSortCompare(const char* s1, const char* s2);
+	int winNaturalSortCompare(const wchar_t* s1, const wchar_t* s2);
+	int winNaturalSortCompareI(const char* s1, const char* s2);
+	int winNaturalSortCompareI(const wchar_t* s1, const wchar_t* s2);
+
 }

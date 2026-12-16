@@ -1,4 +1,7 @@
-#include "foobar2000.h"
+#include "foobar2000-sdk-pch.h"
+#include "menu_helpers.h"
+#include "metadb.h"
+#include "playlist.h"
 
 
 bool menu_helpers::context_get_description(const GUID& p_guid,pfc::string_base & out) {
@@ -85,16 +88,13 @@ bool menu_helpers::run_command_context_now_playing(const GUID & p_command,const 
 
 bool menu_helpers::guid_from_name(const char * p_name,unsigned p_name_len,GUID & p_out)
 {
-	service_enum_t<contextmenu_item> e;
-	service_ptr_t<contextmenu_item> ptr;
 	pfc::string8_fastalloc nametemp;
-	while(e.next(ptr))
-	{
+	for( auto ptr : contextmenu_item::enumerate() ) {
 		unsigned n, m = ptr->get_num_items();
 		for(n=0;n<m;n++)
 		{
 			ptr->get_item_name(n,nametemp);
-			if (!strcmp_ex(nametemp,~0,p_name,p_name_len))
+			if (!strcmp_ex(nametemp,SIZE_MAX,p_name,p_name_len))
 			{
 				p_out = ptr->get_item_guid(n);
 				return true;
@@ -114,11 +114,8 @@ bool menu_helpers::name_from_guid(const GUID & p_guid,pfc::string_base & p_out) 
 
 static unsigned calc_total_action_count()
 {
-	service_enum_t<contextmenu_item> e;
-	service_ptr_t<contextmenu_item> ptr;
 	unsigned ret = 0;
-	while(e.next(ptr))
-		ret += ptr->get_num_items();
+	for( auto ptr : contextmenu_item::enumerate()) ret += ptr->get_num_items();
 	return ret;
 }
 
@@ -131,9 +128,7 @@ const char * menu_helpers::guid_to_name_table::search(const GUID & p_guid)
 		t_size dataptr = 0;
 		pfc::string8_fastalloc nametemp;
 
-		service_enum_t<contextmenu_item> e;
-		service_ptr_t<contextmenu_item> ptr;
-		while(e.next(ptr))
+		for( auto ptr : contextmenu_item::enumerate()) 
 		{
 			unsigned n, m = ptr->get_num_items();
 			for(n=0;n<m;n++)
@@ -141,7 +136,7 @@ const char * menu_helpers::guid_to_name_table::search(const GUID & p_guid)
 				assert(dataptr < m_data.get_size());
 
 				ptr->get_item_name(n,nametemp);
-				m_data[dataptr].m_name = _strdup(nametemp);
+				m_data[dataptr].m_name = pfc::strDup(nametemp);
 				m_data[dataptr].m_guid = ptr->get_item_guid(n);
 				dataptr++;
 			}
@@ -183,7 +178,7 @@ menu_helpers::guid_to_name_table::~guid_to_name_table()
 
 int menu_helpers::name_to_guid_table::entry_compare_search(const entry & entry1,const search_entry & entry2)
 {
-	return stricmp_utf8_ex(entry1.m_name,~0,entry2.m_name,entry2.m_name_len);
+	return stricmp_utf8_ex(entry1.m_name,SIZE_MAX,entry2.m_name,entry2.m_name_len);
 }
 
 int menu_helpers::name_to_guid_table::entry_compare(const entry & entry1,const entry & entry2)
@@ -199,9 +194,7 @@ bool menu_helpers::name_to_guid_table::search(const char * p_name,unsigned p_nam
 		t_size dataptr = 0;
 		pfc::string8_fastalloc nametemp;
 
-		service_enum_t<contextmenu_item> e;
-		service_ptr_t<contextmenu_item> ptr;
-		while(e.next(ptr))
+		for( auto ptr : contextmenu_item::enumerate() ) 
 		{
 			unsigned n, m = ptr->get_num_items();
 			for(n=0;n<m;n++)
@@ -209,7 +202,7 @@ bool menu_helpers::name_to_guid_table::search(const char * p_name,unsigned p_nam
 				assert(dataptr < m_data.get_size());
 
 				ptr->get_item_name(n,nametemp);
-				m_data[dataptr].m_name = _strdup(nametemp);
+				m_data[dataptr].m_name = pfc::strDup(nametemp);
 				m_data[dataptr].m_guid = ptr->get_item_guid(n);
 				dataptr++;
 			}
@@ -245,18 +238,17 @@ menu_helpers::name_to_guid_table::~name_to_guid_table()
 bool menu_helpers::find_command_by_name(const char * p_name,service_ptr_t<contextmenu_item> & p_item,unsigned & p_index)
 {
 	pfc::string8_fastalloc path,name;
-	service_enum_t<contextmenu_item> e;
-	service_ptr_t<contextmenu_item> ptr;
-	if (e.first(ptr)) do {
-//		if (ptr->get_type()==type)
+
+	for (auto ptr : contextmenu_item::enumerate()) {
+		//		if (ptr->get_type()==type)
 		{
-			unsigned action,num_actions = ptr->get_num_items();
-			for(action=0;action<num_actions;action++)
+			unsigned action, num_actions = ptr->get_num_items();
+			for (action = 0; action < num_actions; action++)
 			{
-				ptr->get_item_default_path(action,path); ptr->get_item_name(action,name);
+				ptr->get_item_default_path(action, path); ptr->get_item_name(action, name);
 				if (!path.is_empty()) path += "/";
 				path += name;
-				if (!stricmp_utf8(p_name,path))
+				if (!stricmp_utf8(p_name, path))
 				{
 					p_item = ptr;
 					p_index = action;
@@ -264,7 +256,7 @@ bool menu_helpers::find_command_by_name(const char * p_name,service_ptr_t<contex
 				}
 			}
 		}
-	} while(e.next(ptr));
+	}
 	return false;
 
 }
@@ -292,4 +284,55 @@ bool menu_item_resolver::g_resolve_context_command(const GUID & id, contextmenu_
 }
 bool menu_item_resolver::g_resolve_main_command(const GUID & id, mainmenu_commands::ptr & out, t_uint32 & out_index) {
 	return menu_item_resolver::get()->resolve_main_command(id, out, out_index);
+}
+
+#if FB2K_MENU_CAPS == FB2K_MENU_CAPS_TITLE
+static bool char_is_separator(char x)
+{
+    for( auto s : {' ', ',', '/', '-'}) {
+        if (x==s) return true;
+    }
+    return false;
+}
+
+static bool capitalize_exception( const char * ptr, size_t len ) {
+    for( auto e : {"for", "to", "from", "with", "by", "in", "at", "and", "or", "on", "a", "of", "as" }) {
+        if ( len == strlen(e) && memcmp(ptr, e, len) == 0 ) return true;
+    }
+    return false;
+}
+
+static pfc::string8 capitalizeThis( const char * arg ) {
+    pfc::string8 work; work.prealloc( 256 );
+    auto base = arg;
+    while(*base) {
+        auto ptr = base;
+        while(*ptr && ! char_is_separator(*ptr) ) ++ptr;
+        if ( ptr > base ) {
+            if ( !capitalize_exception( base, ptr-base ) ) {
+                unsigned c = 0;
+                auto d = pfc::utf8_decode_char(base, c, ptr-base);
+                if ( d > 0 ) {
+                    c = uCharUpper( c );
+                    work.add_char( c );
+                    base += d;
+                }
+            }
+            work.add_string_nc(base, ptr - base);
+        }
+        while(*ptr && char_is_separator(*ptr)) {
+            work.add_byte(*ptr++);
+        }
+        base = ptr;
+    }
+    return work;
+}
+#endif // #if FB2K_MENU_CAPS == FB2K_MENU_CAPS_TITLE
+
+void fb2k::capitalizeMenuLabel( pfc::string_base & inOut ) {
+#if FB2K_MENU_CAPS == FB2K_MENU_CAPS_TITLE
+    inOut = capitalizeThis( inOut );
+#else
+    (void) inOut;
+#endif
 }

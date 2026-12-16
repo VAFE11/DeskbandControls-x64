@@ -6,7 +6,10 @@ static const uint8_t mask_tab[6] = { 0x80,0xE0,0xF0,0xF8,0xFC,0xFE };
 
 static const uint8_t val_tab[6] = { 0,0xC0,0xE0,0xF0,0xF8,0xFC };
 
-size_t utf8_char_len_from_header(char p_c) throw()
+// Smallest code point legitimately encoded with N bytes, indexed by N-1; anything below is an overlong form
+static const unsigned min_tab[6] = { 0, 0x80, 0x800, 0x10000, 0x200000, 0x4000000 };
+
+size_t utf8_char_len_from_header(char p_c) noexcept
 {
 	size_t cnt = 0;
 	for (;;)
@@ -18,7 +21,7 @@ size_t utf8_char_len_from_header(char p_c) throw()
 	return cnt + 1;
 
 }
-size_t utf8_decode_char(const char *p_utf8, unsigned & wide) throw() {
+size_t utf8_decode_char(const char *p_utf8, unsigned & wide) noexcept {
 	const uint8_t * utf8 = (const uint8_t*)p_utf8;
 	const size_t max = 6;
 
@@ -49,18 +52,18 @@ size_t utf8_decode_char(const char *p_utf8, unsigned & wide) throw() {
 	{
 		if ((utf8[n] & 0xC0) != 0x80)
 			return 0;
-		if (!res && n == 2 && !((utf8[n] & 0x7F) >> (7 - cnt)))
-			return 0;
 
 		res = (res << 6) | (utf8[n] & 0x3F);
 	}
+
+	if (res < min_tab[cnt - 1]) return 0; // overlong
 
 	wide = res;
 
 	return cnt;
 }
 
-size_t utf8_decode_char(const char *p_utf8, unsigned & wide, size_t max) throw()
+size_t utf8_decode_char(const char *p_utf8, unsigned & wide, size_t max) noexcept
 {
 	const uint8_t * utf8 = (const uint8_t*)p_utf8;
 
@@ -97,11 +100,11 @@ size_t utf8_decode_char(const char *p_utf8, unsigned & wide, size_t max) throw()
 	{
 		if ((utf8[n] & 0xC0) != 0x80)
 			return 0;
-		if (!res && n == 2 && !((utf8[n] & 0x7F) >> (7 - cnt)))
-			return 0;
 
 		res = (res << 6) | (utf8[n] & 0x3F);
 	}
+
+	if (res < min_tab[cnt - 1]) return 0; // overlong
 
 	wide = res;
 
@@ -109,7 +112,7 @@ size_t utf8_decode_char(const char *p_utf8, unsigned & wide, size_t max) throw()
 }
 
 
-size_t utf8_encode_char(unsigned wide, char * target) throw()
+size_t utf8_encode_char(unsigned wide, char * target) noexcept
 {
 	size_t count;
 
@@ -138,22 +141,27 @@ size_t utf8_encode_char(unsigned wide, char * target) throw()
 		target[5] = 0x80 | (wide & 0x3F);
 		wide = wide >> 6;
 		wide |= 0x4000000;
+		[[fallthrough]];
 	case 5:
 		target[4] = 0x80 | (wide & 0x3F);
 		wide = wide >> 6;
 		wide |= 0x200000;
+		[[fallthrough]];
 	case 4:
 		target[3] = 0x80 | (wide & 0x3F);
 		wide = wide >> 6;
 		wide |= 0x10000;
+		[[fallthrough]];
 	case 3:
 		target[2] = 0x80 | (wide & 0x3F);
 		wide = wide >> 6;
 		wide |= 0x800;
+		[[fallthrough]];
 	case 2:
 		target[1] = 0x80 | (wide & 0x3F);
 		wide = wide >> 6;
 		wide |= 0xC0;
+		[[fallthrough]];
 	case 1:
 		target[0] = wide & 0xFF;
 	}
@@ -161,11 +169,11 @@ size_t utf8_encode_char(unsigned wide, char * target) throw()
 	return count;
 }
 
-size_t utf16_encode_char(unsigned cur_wchar, char16_t * out) throw()
+size_t utf16_encode_char(unsigned cur_wchar, char16_t * out) noexcept
 {
 	if (cur_wchar < 0x10000) {
 		*out = (char16_t)cur_wchar; return 1;
-	} else if (cur_wchar < (1 << 20)) {
+	} else if (cur_wchar < 0x110000) {
 		unsigned c = cur_wchar - 0x10000;
 		//MSDN:
 		//The first (high) surrogate is a 16-bit code value in the range U+D800 to U+DBFF. The second (low) surrogate is a 16-bit code value in the range U+DC00 to U+DFFF. Using surrogates, Unicode can support over one million characters. For more details about surrogates, refer to The Unicode Standard, version 2.0.
@@ -177,7 +185,7 @@ size_t utf16_encode_char(unsigned cur_wchar, char16_t * out) throw()
 	}
 }
 
-size_t utf16_decode_char(const char16_t * p_source, unsigned * p_out, size_t p_source_length) throw() {
+size_t utf16_decode_char(const char16_t * p_source, unsigned * p_out, size_t p_source_length) noexcept {
 	if (p_source_length == 0) { *p_out = 0; return 0; } else if (p_source_length == 1) {
 		*p_out = p_source[0];
 		return 1;
@@ -210,13 +218,13 @@ unsigned utf8_get_char(const char * src)
 }
 
 
-size_t utf8_char_len(const char * s, size_t max) throw()
+size_t utf8_char_len(const char * s, size_t max) noexcept
 {
 	unsigned dummy;
 	return utf8_decode_char(s, dummy, max);
 }
 
-size_t skip_utf8_chars(const char * ptr, size_t count) throw()
+size_t skip_utf8_chars(const char * ptr, size_t count) noexcept
 {
 	size_t num = 0;
 	for (; count && ptr[num]; count--)
@@ -242,4 +250,23 @@ bool is_valid_utf8(const char * param, size_t max) {
 		}
 	}
 	return true;
+}
+
+bool is_canonical_utf8(const char * param, size_t max) {
+    char scratch[6];
+    size_t walk = 0;
+    while (walk < max && param[walk] != 0) {
+        size_t d;
+        unsigned c;
+        d = utf8_decode_char(param + walk, c, max - walk);
+        if (d == 0) return false; // bad UTF-8
+        walk += d;
+        if (walk > max) {
+            // should not get here
+            return false;
+        }
+        if (utf8_encode_char(c, scratch) != d) return false;
+    }
+    return true;
+
 }

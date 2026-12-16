@@ -86,9 +86,8 @@ namespace pfc {
 
 #ifdef _MSC_VER
 
-#if defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM)
+// No MSVC platform is ever big endian
 #define PFC_BYTE_ORDER_IS_BIG_ENDIAN 0
-#endif
 
 #else//_MSC_VER
 
@@ -114,8 +113,8 @@ namespace pfc {
 
 
 namespace pfc {
-	static const bool byte_order_is_big_endian = !!PFC_BYTE_ORDER_IS_BIG_ENDIAN;
-	static const bool byte_order_is_little_endian = !!PFC_BYTE_ORDER_IS_LITTLE_ENDIAN;
+	static constexpr bool byte_order_is_big_endian = !!PFC_BYTE_ORDER_IS_BIG_ENDIAN;
+	static constexpr bool byte_order_is_little_endian = !!PFC_BYTE_ORDER_IS_LITTLE_ENDIAN;
 
 	template<typename T> T byteswap_if_be_t(T p_param) {return byte_order_is_big_endian ? byteswap_t(p_param) : p_param;}
 	template<typename T> T byteswap_if_le_t(T p_param) {return byte_order_is_little_endian ? byteswap_t(p_param) : p_param;}
@@ -125,13 +124,13 @@ namespace byte_order {
 
 #if PFC_BYTE_ORDER_IS_BIG_ENDIAN//big endian
 	template<typename T> inline void order_native_to_le_t(T& param) {param = pfc::byteswap_t(param);}
-	template<typename T> inline void order_native_to_be_t(T& param) {}
+	template<typename T> inline void order_native_to_be_t(T& param) { std::ignore = param; }
 	template<typename T> inline void order_le_to_native_t(T& param) {param = pfc::byteswap_t(param);}
-	template<typename T> inline void order_be_to_native_t(T& param) {}
+	template<typename T> inline void order_be_to_native_t(T& param) { std::ignore = param; }
 #else//little endian
-	template<typename T> inline void order_native_to_le_t(T& param) {}
+	template<typename T> inline void order_native_to_le_t(T& param) { std::ignore = param; }
 	template<typename T> inline void order_native_to_be_t(T& param) {param = pfc::byteswap_t(param);}
-	template<typename T> inline void order_le_to_native_t(T& param) {}
+	template<typename T> inline void order_le_to_native_t(T& param) { std::ignore = param; }
 	template<typename T> inline void order_be_to_native_t(T& param) {param = pfc::byteswap_t(param);}
 #endif
 };
@@ -222,8 +221,8 @@ namespace pfc {
 	}
 	template<bool IsBigEndian,typename TInt>
 	inline void encode_endian(t_uint8 * p_buffer,TInt p_in) {
-		if (IsBigEndian) encode_big_endian(p_in,p_buffer);
-		else encode_little_endian(p_in,p_buffer);
+		if (IsBigEndian) encode_big_endian(p_buffer, p_in);
+		else encode_little_endian(p_buffer, p_in);
 	}
 
 

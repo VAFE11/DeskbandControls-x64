@@ -3,8 +3,6 @@
 
 #include "PaintUtils.h"
 #include "gdiplus_helpers.h"
-// #include <helpers/win32_misc.h>
-// #include <ATLHelpers/GDIUtils.h>
 
 #include "GDIUtils.h"
 #include "win32_op.h"
@@ -71,7 +69,7 @@ namespace PaintUtils {
 		FillVertexColor(verticies[1],p_color2);
 		verticies[0].x = p_rect.left; verticies[0].y = p_rect.top;
 		verticies[1].x = p_rect.right; verticies[1].y = p_rect.bottom;
-		WIN32_OP_D( p_dc.GradientFill(verticies,tabsize(verticies),&element,1,p_horizontal ? GRADIENT_FILL_RECT_H : GRADIENT_FILL_RECT_V) );
+		p_dc.GradientFill(verticies,tabsize(verticies),&element,1,p_horizontal ? GRADIENT_FILL_RECT_H : GRADIENT_FILL_RECT_V);
 	}
 
 	void GradientSplitRect(CDCHandle p_dc,const CRect & p_rect,t_uint32 p_bkColor, t_uint32 p_gradientColor,int p_splitPercent) throw() {
@@ -170,46 +168,70 @@ namespace PaintUtils {
 				DrawThemeBackground(theme,dc,TKP_TRACK,TKS_NORMAL,rcTrack,rcUpdate);
 			}
 		}
-
-		void DrawTrackVolume(HTHEME theme,HDC p_dc,const RECT * rcTrack, const RECT * rcUpdate) {
-			CMemoryDC dc(p_dc,CRect(rcUpdate));
+		void DrawTrack2(HDC p_dc, const CRect& rcTrack, const CRect& rcUpdate, COLORREF clrHighlight, COLORREF clrShadow) {
+			(void)rcUpdate;
 			CRect rc(*rcTrack);
-			CRect update(*rcUpdate);
-
-			WIN32_OP_D( dc.BitBlt(update.left,update.top,update.Width(),update.Height(),p_dc,update.left,update.top,SRCCOPY) );
-
-
-			
-			/*CDCHandle dc(p_dc);
-			CPen pen; pen.CreatePen(PS_SOLID,1, GetSysColor(COLOR_GRAYTEXT));
-			SelectObjectScope scope(dc, pen);
-			dc.MoveTo(rc.left,rc.bottom);
-			dc.LineTo(rc.right,rc.bottom);
-			dc.LineTo(rc.right,rc.top);
-			dc.LineTo(rc.left,rc.bottom);*/
-			
-			//DrawTrack(theme,dc,rcTrack,rcUpdate);
-
+#if 1
+			CDCHandle dc(p_dc);
+			SelectObjectScope scope(dc, GetStockObject(DC_PEN));
+			dc.SetDCPenColor(clrHighlight);
+			dc.MoveTo(rc.left, rc.bottom);
+			dc.LineTo(rc.right, rc.bottom);
+			dc.LineTo(rc.right, rc.top);
+			dc.SetDCPenColor(clrShadow);
+			dc.LineTo(rc.left, rc.top);
+			dc.LineTo(rc.left, rc.bottom);
+#else
 			try {
-				Gdiplus::Point points[] = { Gdiplus::Point(rc.left, rc.bottom), Gdiplus::Point(rc.right, rc.bottom), Gdiplus::Point(rc.right, rc.top) } ;
+				Gdiplus::Point points[] = { Gdiplus::Point(rc.left, rc.bottom), Gdiplus::Point(rc.right, rc.bottom), Gdiplus::Point(rc.right, rc.top), Gdiplus::Point(rc.left, rc.top)};
 				GdiplusErrorHandler eh;
-				Gdiplus::Graphics graphics(dc);
+				Gdiplus::Graphics graphics(p_dc);
 				eh << graphics.GetLastStatus();
 				Gdiplus::Color c;
-				c.SetFromCOLORREF( GetSysColor(COLOR_BTNHIGHLIGHT) );
+				c.SetFromCOLORREF(clrHighlight);
 				Gdiplus::Pen penHL(c);
-				c.SetFromCOLORREF( GetSysColor(COLOR_BTNSHADOW) );
+				c.SetFromCOLORREF(clrShadow);
+				Gdiplus::Pen penSH(c);
+				eh << graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+				eh << graphics.DrawLine(&penHL, points[0], points[1]);
+				eh << graphics.DrawLine(&penHL, points[1], points[2]);
+				eh << graphics.DrawLine(&penSH, points[2], points[3]);
+				eh << graphics.DrawLine(&penSH, points[3], points[0]);
+			} catch ([[maybe_unused]] std::exception const& e) {
+
+				PFC_ASSERT(!"???");
+				// console::print(e.what());
+			}
+#endif
+		}
+		void DrawTrackVolume2(HDC p_dc, const CRect& rcTrack, const CRect& rcUpdate, COLORREF clrHighlight, COLORREF clrShadow) {
+			(void)rcUpdate;
+			CRect rc(rcTrack);
+
+			try {
+				Gdiplus::Point points[] = { Gdiplus::Point(rc.left, rc.bottom), Gdiplus::Point(rc.right, rc.bottom), Gdiplus::Point(rc.right, rc.top) };
+				GdiplusErrorHandler eh;
+				Gdiplus::Graphics graphics(p_dc);
+				eh << graphics.GetLastStatus();
+				Gdiplus::Color c;
+				c.SetFromCOLORREF(clrHighlight);
+				Gdiplus::Pen penHL(c);
+				c.SetFromCOLORREF(clrShadow);
 				Gdiplus::Pen penSH(c);
 				eh << graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
 				//graphics.DrawPolygon(&pen,points,tabsize(points));
-				eh << graphics.DrawLine(&penSH, points[0], points[0] + Gdiplus::Point(0,-1));
+				eh << graphics.DrawLine(&penSH, points[0], points[0] + Gdiplus::Point(0, -1));
 				eh << graphics.DrawLine(&penHL, points[0], points[1]);
 				eh << graphics.DrawLine(&penHL, points[1], points[2]);
-				eh << graphics.DrawLine(&penSH, points[2], points[0] + Gdiplus::Point(0,-1));
-			} catch(std::exception const & e) {
-				(void) e;
+				eh << graphics.DrawLine(&penSH, points[2], points[0] + Gdiplus::Point(0, -1));
+			} catch ([[maybe_unused]] std::exception const& e) {
+				PFC_ASSERT(!"???");
 				// console::print(e.what());
 			}
+		}
+		void DrawTrackVolume(HTHEME theme,HDC p_dc,const CRect & rcTrack, const CRect & rcUpdate) {
+			(void)theme; // disregarded
+			DrawTrackVolume2(p_dc, rcTrack, rcUpdate, GetSysColor(COLOR_BTNHIGHLIGHT), GetSysColor(COLOR_BTNSHADOW));
 		}
 	}
 
@@ -227,6 +249,7 @@ namespace PaintUtils {
 			eh << graphics.DrawLine(&pen, points[0], points[1]);
 		} catch(std::exception const & e) {
 			(void) e;
+			PFC_ASSERT(!"???");
 			// console::print(e.what());
 		}
 	}
@@ -390,23 +413,26 @@ namespace PaintUtils {
 			while(src[walk] != 0 && IsControlChar(src[walk])) ++walk;
 		}
 	}
-	static const unsigned Marker_Dim = '<', Marker_Highlight = '>';
 	
-	pfc::string TextOutColors_ImportScript(pfc::string script) {
-		pfc::string_formatter temp; TextOutColors_ImportScript(temp, script.ptr()); return temp.get_ptr();
+	pfc::string TextOutColors_ImportScript(const char *script) {
+		pfc::string_formatter temp; TextOutColors_ImportScript(temp, script); return temp.get_ptr();
 	}
 	void TextOutColors_ImportScript(pfc::string_base & out, const char * in) {
 		out.reset();
+		bool inQuote = false;
 		for(;;) {
 			t_size delta; t_uint32 c;
 			delta = pfc::utf8_decode_char(in, c);
 			if (delta == 0) break;
 			switch(c) {
 				case '>':
-					c = PaintUtils::TextOutColors_Highlight;
+					if(!inQuote) c = PaintUtils::TextOutColors_Highlight;
 					break;
 				case '<':
-					c = PaintUtils::TextOutColors_Dim;
+					if (!inQuote) c = PaintUtils::TextOutColors_Dim;
+					break;
+				case '\'':
+					inQuote = !inQuote; // NOTE no need for special handling of double quotation mark here
 					break;
 			}
 			out.add_char(c);

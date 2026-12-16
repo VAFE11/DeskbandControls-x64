@@ -1,4 +1,4 @@
-#include "stdafx.h"
+#include "StdAfx.h"
 
 #ifdef FOOBAR2000_DESKTOP_WINDOWS
 #include "dialog_resize_helper.h"
@@ -31,7 +31,7 @@ void dialog_resize_helper::on_wm_size()
 {
 	if (parent)
 	{
-		unsigned count = m_table.get_size();
+		unsigned count = (unsigned) m_table.get_size();
 		if (sizegrip != 0) count++;
 		HDWP hWinPosInfo = BeginDeferWindowPos(count);
 		for(unsigned n=0;n<m_table.get_size();n++)
@@ -81,6 +81,7 @@ bool dialog_resize_helper::process_message(HWND wnd,UINT msg,WPARAM wp,LPARAM lp
 }
 
 BOOL dialog_resize_helper::ProcessWindowMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT& lResult) {
+	(void)wParam;
 	switch(uMsg) {
 	case WM_SIZE:
 		on_wm_size();

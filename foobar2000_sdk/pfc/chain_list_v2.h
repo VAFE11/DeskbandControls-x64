@@ -1,4 +1,5 @@
 #pragma once
+#include "iterators.h"
 
 namespace pfc {	
 
@@ -12,8 +13,8 @@ namespace pfc {
 
 		t_self * m_prev, * m_next;
 
-		t_node * prev() throw() {return m_prev;}
-		t_node * next() throw() {return m_next;}
+		t_node * prev() throw() final {return m_prev;}
+		t_node * next() throw() final {return m_next;}
 
 		//helper wrappers
 		void add_ref() throw() {this->refcount_add_ref();}
@@ -31,6 +32,8 @@ namespace pfc {
 		typedef chain_list_v2_t<t_item> t_self;
 		typedef ::pfc::iterator<t_item> iterator;
 		typedef ::pfc::const_iterator<t_item> const_iterator;
+		typedef ::pfc::forward_iterator<t_item> forward_iterator;
+		typedef ::pfc::forward_const_iterator<t_item> forward_const_iterator;
 		typedef __chain_list_elem<t_item> t_elem;
 
 		chain_list_v2_t() {}
@@ -51,11 +54,12 @@ namespace pfc {
 			remove_all(); _add(in);
 		}
 		template<typename t_in> void _add(const t_in & in) {
-			for(typename t_in::const_iterator iter = in.first(); iter.is_valid(); ++in) add_item(*iter);
+			for(typename t_in::const_iterator iter = in.first(); iter.is_valid(); ++iter) add_item(*iter);
 		}
 		template<typename t_in> t_self & operator=(const t_in & in) {_set(in); return *this;}
 
 		t_self & operator=(const t_self & p_other) {
+            PFC_ASSERT(&p_other != this);
 			remove_all();
 			for(t_elem * walk = p_other.m_first; walk != NULL; walk = walk->m_next) {
 				add_item(walk->m_content);
@@ -77,6 +81,11 @@ namespace pfc {
 		const_iterator last() const {return const_iterator(m_last);}
 		const_iterator cfirst() const {return const_iterator(m_first);}
 		const_iterator clast() const {return const_iterator(m_last);}
+
+		forward_iterator begin() { return first(); }
+		forward_const_iterator begin() const { return first(); }
+		forward_iterator end() {return forward_iterator(); }
+		forward_const_iterator end() const { return forward_const_iterator(); }
 
 		void remove_single(const_iterator const & p_iter) {
 			PFC_ASSERT(p_iter.is_valid());
@@ -184,6 +193,7 @@ namespace pfc {
 			__link_first(_elem(iter));
 		}
 		void append_move_from( t_self & p_other ) {
+            PFC_ASSERT( &p_other != this );
 			while (p_other.m_first != NULL) {
 				__link_last(p_other.__unlink_temporary(p_other.m_first));
 			}

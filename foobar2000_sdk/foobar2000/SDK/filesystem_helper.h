@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include "filesystem.h"
 
 namespace foobar2000_io {
     typedef std::function< void (const char *, t_filestats const & , bool ) > listDirectoryFunc_t;
@@ -25,7 +26,7 @@ namespace foobar2000_io {
 	public:
 		listDirectoryCallbackImpl() {}
 		listDirectoryCallbackImpl( listDirectoryFunc_t f ) : m_func(f) {}
-		bool on_entry(filesystem * p_owner, abort_callback & p_abort, const char * p_url, bool p_is_subdirectory, const t_filestats & p_stats) {
+		bool on_entry(filesystem *, abort_callback &, const char * p_url, bool p_is_subdirectory, const t_filestats & p_stats) override {
 			m_func(p_url, p_stats, p_is_subdirectory);
 			return true;
 		}
@@ -39,28 +40,23 @@ namespace foobar2000_io {
 }
 
 
-//helper
-class file_path_canonical {
-public:
-	file_path_canonical(const char * src) {filesystem::g_get_canonical_path(src,m_data);}
-	operator const char * () const {return m_data.get_ptr();}
-	const char * get_ptr() const {return m_data.get_ptr();}
-	t_size get_length() const {return m_data.get_length();}
-private:
-	pfc::string8 m_data;
-};
+pfc::string8 file_path_canonical(const char* src);
+pfc::string8 file_path_display(const char* src);
+pfc::string8 file_path_native(const char* src, abort_callback & = fb2k::noAbort);
 
-class file_path_display {
-public:
-	file_path_display(const char * src) {filesystem::g_get_display_path(src,m_data);}
-	operator const char * () const {return m_data.get_ptr();}
-	const char * get_ptr() const {return m_data.get_ptr();}
-	t_size get_length() const {return m_data.get_length();}
-private:
-	pfc::string8 m_data;
-};
+// Alternate display path formatting for library/search folders
+// Shows relative paths as such
+pfc::string8 folder_path_display(const char* src);
 
-
+namespace fb2k {
+    //! Sane replacement for pfc::string_filename_ext(), which isn't safe to use in cross-platform code.
+    //! @returns Filename with extension extracted from path.
+    pfc::string8 filename_ext( const char * path );
+    pfc::string8 filename_ext( const char * path, filesystem::ptr & fs_reuse);
+    //! Sane replacement for pfc::string_filename(), which isn't safe to use in cross-platform code
+    //! @returns Filename without extension extracted from path.
+    pfc::string8 filename( const char * path );
+}
 
 class stream_reader_memblock_ref : public stream_reader
 {
@@ -83,17 +79,20 @@ public:
 	}
 
 	t_size read(void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+		p_abort.check();
 		t_size delta = pfc::min_t(p_bytes, get_remaining());
 		memcpy(p_buffer,m_data+m_pointer,delta);
 		m_pointer += delta;
 		return delta;
 	}
 	void read_object(void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+		p_abort.check();
 		if (p_bytes > get_remaining()) throw exception_io_data_truncation();
 		memcpy(p_buffer,m_data+m_pointer,p_bytes);
 		m_pointer += p_bytes;
 	}
 	t_filesize skip(t_filesize p_bytes,abort_callback & p_abort) {
+		p_abort.check();
 		t_size remaining = get_remaining();
 		if (p_bytes >= remaining) {
 			m_pointer = m_data_size; return remaining;
@@ -102,6 +101,7 @@ public:
 		}
 	}
 	void skip_object(t_filesize p_bytes,abort_callback & p_abort) {
+		p_abort.check();
 		if (p_bytes > get_remaining()) {
 			throw exception_io_data_truncation();
 		} else {
@@ -120,20 +120,21 @@ private:
 	t_size m_data_size,m_pointer;
 };
 
-class stream_writer_buffer_simple : public stream_writer {
+template<typename buffer_t>
+class stream_writer_buffer_simple_t : public stream_writer {
 public:
-	void write(const void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+	void write(const void * p_buffer, t_size p_bytes, abort_callback & p_abort) {
 		p_abort.check();
 		t_size base = m_buffer.get_size();
 		if (base + p_bytes < base) throw std::bad_alloc();
 		m_buffer.set_size(base + p_bytes);
-		memcpy( (t_uint8*) m_buffer.get_ptr() + base, p_buffer, p_bytes );
+		memcpy((t_uint8*)m_buffer.get_ptr() + base, p_buffer, p_bytes);
 	}
-
-	typedef pfc::array_t<t_uint8,pfc::alloc_fast> t_buffer;
-
-	pfc::array_t<t_uint8,pfc::alloc_fast> m_buffer;
+	typedef buffer_t t_buffer; // other classes reference this
+	t_buffer m_buffer;
 };
+
+typedef stream_writer_buffer_simple_t< pfc::array_t<t_uint8, pfc::alloc_fast> > stream_writer_buffer_simple;
 
 template<class t_storage>
 class stream_writer_buffer_append_ref_t : public stream_writer
@@ -245,7 +246,7 @@ private:
 	unsigned char m_buffer[255];
 };
 
-class stream_reader_dummy : public stream_reader { t_size read(void * p_buffer,t_size p_bytes,abort_callback & p_abort) {return 0;} };
+class stream_reader_dummy : public stream_reader { t_size read(void *,t_size,abort_callback &) override {return 0;} };
 
 
 
@@ -273,6 +274,10 @@ public:
 		else m_stream.read_lendian_t(p_out,m_abort);
 	}
 
+	bool try_read_raw(void* ptr, size_t bytes) {
+		return m_stream.read(ptr, bytes, m_abort) == bytes;
+	}
+
 	void read_raw(void * p_buffer,t_size p_bytes) {
 		m_stream.read_object(p_buffer,p_bytes,m_abort);
 	}
@@ -288,13 +293,21 @@ public:
 		t_uint32 size; read_int(size); data.set_size(size);
 		read_raw(data);
 	}
-	template<typename TArray> void read_array(TArray & data) {
-		t_uint32 size; *this >> size; data.set_size(size);
+	template<typename TArray> void read_array(TArray & data, uint32_t sanity = UINT32_MAX) {
+		t_uint32 size; *this >> size; 
+		if (size > sanity) throw exception_io_data();
+		data.set_size(size);
 		for(t_uint32 walk = 0; walk < size; ++walk) *this >> data[walk];
 	}
-	void read_string_nullterm( pfc::string_base & out ) {
-		m_stream.read_string_nullterm( out, m_abort );
+	void read_string_nullterm( pfc::string_base & ret ) {
+		m_stream.read_string_nullterm( ret, m_abort );
 	}
+    pfc::string8 read_string_nullterm() {
+        pfc::string8 ret; this->read_string_nullterm(ret); return ret;
+    }
+    pfc::string8 read_string() {
+        return m_stream.read_string(m_abort);
+    }
 	stream_reader & m_stream;
 	abort_callback & m_abort;
 };
@@ -376,7 +389,7 @@ public:
 };
 
 template<bool isBigEndian,typename TVal,size_t Count> stream_reader_formatter<isBigEndian> & operator>>(stream_reader_formatter<isBigEndian> & p_stream,TVal (& p_array)[Count]) {
-	if (_IsTypeByte<TVal>::value) {
+	if constexpr (_IsTypeByte<TVal>::value) {
 		p_stream.read_raw(p_array,Count);
 	} else {
 		for(t_size walk = 0; walk < Count; ++walk) p_stream >> p_array[walk];
@@ -385,7 +398,7 @@ template<bool isBigEndian,typename TVal,size_t Count> stream_reader_formatter<is
 }
 
 template<bool isBigEndian,typename TVal,size_t Count> stream_writer_formatter<isBigEndian> & operator<<(stream_writer_formatter<isBigEndian> & p_stream,TVal const (& p_array)[Count]) {
-	if (_IsTypeByte<TVal>::value) {
+	if constexpr (_IsTypeByte<TVal>::value) {
 		p_stream.write_raw(p_array,Count);
 	} else {
 		for(t_size walk = 0; walk < Count; ++walk) p_stream << p_array[walk];
@@ -560,7 +573,7 @@ private:
 		pfc::lores_timer timer; timer.start();	\
 		for(;;) {	\
 			try { {OP;} break;	}	\
-			catch(EXCEPTION) { if (timer.query() > TIMEOUT) throw;}	\
+			catch(const EXCEPTION &) { if (timer.query() > TIMEOUT) throw;}	\
 			ABORT.sleep(0.05);	\
 		}	\
 	}
@@ -570,8 +583,8 @@ private:
 		pfc::lores_timer timer; timer.start();	\
 		for(;;) {	\
 			try { {OP;} break;	}	\
-			catch(EXCEPTION1) { if (timer.query() > TIMEOUT) throw;}	\
-			catch(EXCEPTION2) { if (timer.query() > TIMEOUT) throw;}	\
+			catch(const EXCEPTION1 &) { if (timer.query() > TIMEOUT) throw;}	\
+			catch(const EXCEPTION2 &) { if (timer.query() > TIMEOUT) throw;}	\
 			ABORT.sleep(0.05);	\
 		}	\
 	}
@@ -581,9 +594,9 @@ private:
 		pfc::lores_timer timer; timer.start();	\
 		for(;;) {	\
 			try { {OP;} break;	}	\
-			catch(EXCEPTION1) { if (timer.query() > TIMEOUT) throw;}	\
-			catch(EXCEPTION2) { if (timer.query() > TIMEOUT) throw;}	\
-			catch(EXCEPTION3) { if (timer.query() > TIMEOUT) throw;}	\
+			catch(const EXCEPTION1 &) { if (timer.query() > TIMEOUT) throw;}	\
+			catch(const EXCEPTION2 &) { if (timer.query() > TIMEOUT) throw;}	\
+			catch(const EXCEPTION3 &) { if (timer.query() > TIMEOUT) throw;}	\
 			ABORT.sleep(0.05);	\
 		}	\
 	}

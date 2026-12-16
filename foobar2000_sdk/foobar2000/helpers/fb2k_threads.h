@@ -7,11 +7,13 @@ inline static t_size GetOptimalWorkerThreadCount() throw() {
 //! IMPORTANT: all classes derived from CVerySimpleThread must call WaitTillThreadDone() in their destructor, to avoid object destruction during a virtual function call!
 class CVerySimpleThread : private pfc::thread {
 public:
-	void StartThread(int priority) {
-		this->pfc::thread::startWithPriority( priority );
+#ifdef _WIN32
+	void StartThread(int winPriority) {
+		StartThread(pfc::thread::argWinPriority(winPriority));
 	}
-	void StartThread() {
-		this->StartThread( pfc::thread::currentPriority() );
+#endif
+	void StartThread( pfc::thread::arg_t const & arg = pfc::thread::argCurrentThread() ) {
+        pfc::thread::start( arg );
 	}
 
 	bool IsThreadActive() const {
@@ -35,14 +37,16 @@ private:
 //! IMPORTANT: all classes derived from CSimpleThread must call AbortThread()/WaitTillThreadDone() in their destructors, to avoid object destruction during a virtual function call!
 class CSimpleThread : private completion_notify_receiver, private pfc::thread {
 public:
-	void StartThread(int priority) {
+#ifdef _WIN32
+	void StartThread(int winPriority) {
+		StartThread(pfc::thread::argWinPriority(winPriority));
+	}
+#endif
+	void StartThread(pfc::thread::arg_t const & arg = pfc::thread::argCurrentThread() ) {
 		AbortThread();
 		m_abort.reset();
 		m_ownNotify = create_task(0);
-		this->pfc::thread::startWithPriority( priority );
-	}
-	void StartThread() {
-		this->StartThread( pfc::thread::currentPriority () );
+        this->pfc::thread::start( arg );
 	}
 	void AbortThread() {
 		m_abort.abort();
@@ -60,21 +64,21 @@ protected:
 
 	virtual unsigned ThreadProc(abort_callback & p_abort) = 0;
 	//! Called when the thread has completed normally, with p_code equal to ThreadProc retval. Not called when AbortThread() or WaitTillThreadDone() was used to abort the thread / wait for the thread to finish.
-	virtual void ThreadDone(unsigned p_code) {};
+	virtual void ThreadDone(unsigned p_code) { std::ignore = p_code; };
 private:
 	void CloseThread() {
 		this->pfc::thread::waitTillDone();
 		orphan_all_tasks();
 	}
 
-	void on_task_completion(unsigned p_id,unsigned p_status) {
+	void on_task_completion(unsigned,unsigned p_status) {
 		if (IsThreadActive()) {
 			CloseThread();
 			ThreadDone(p_status);
 		}
 	}
 	void threadProc() {
-		unsigned code = ~0;
+		unsigned code = UINT_MAX;
 		try {
 			code = ThreadProc(m_abort);
 		} catch(...) {}

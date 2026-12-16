@@ -1,24 +1,21 @@
-#include "foobar2000.h"
+#include "foobar2000-sdk-pch.h"
+#include "config_object_impl.h"
+#include "configStore.h"
 
 void config_object_notify_manager::g_on_changed(const service_ptr_t<config_object> & p_object)
 {
 	if (core_api::assert_main_thread())
 	{
-		service_enum_t<config_object_notify_manager> e;
-		service_ptr_t<config_object_notify_manager> ptr;
-		while(e.next(ptr))
+		for (auto ptr : enumerate()) {
 			ptr->on_changed(p_object);
+		}
 	}
 }
 
 bool config_object::g_find(service_ptr_t<config_object> & p_out,const GUID & p_guid)
 {
-	service_ptr_t<config_object> ptr;
-	service_enum_t<config_object> e;
-	while(e.next(ptr))
-	{
-		if (ptr->get_guid() == p_guid)
-		{
+	for (auto ptr : enumerate()) {
+		if (ptr->get_guid() == p_guid) {
 			p_out = ptr;
 			return true;
 		}
@@ -107,6 +104,7 @@ namespace {
 	class stream_writer_string : public stream_writer {
 	public:
 		void write(const void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+			p_abort.check();
 			m_out.add_string((const char*)p_buffer,p_bytes);
 		}
 		stream_writer_string(pfc::string_base & p_out) : m_out(p_out) {m_out.reset();}
@@ -117,6 +115,7 @@ namespace {
 	class stream_writer_fixedbuffer : public stream_writer {
 	public:
 		void write(const void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+			p_abort.check();
 			if (p_bytes > 0) {
 				if (p_bytes > m_bytes - m_bytes_read) throw pfc::exception_overflow();
 				memcpy((t_uint8*)m_out,p_buffer,p_bytes);
@@ -134,7 +133,8 @@ namespace {
 
 	class stream_writer_get_length : public stream_writer {
 	public:
-		void write(const void * p_buffer,t_size p_bytes,abort_callback & p_abort) {
+		void write(const void * ,t_size p_bytes,abort_callback & p_abort) override {
+			p_abort.check();
 			m_length += p_bytes;
 		}
 		stream_writer_get_length(t_size & p_length) : m_length(p_length) {m_length = 0;}
@@ -174,18 +174,21 @@ void config_object::get_data_string(pfc::string_base & p_out) {
 
 //config_object_impl stuff
 
+#if FOOBAR2020
+pfc::string8 config_object_impl::formatName() const {
+	return pfc::format("config_object.", pfc::print_guid(get_guid()));
+}
 
 void config_object_impl::get_data(stream_writer * p_stream,abort_callback & p_abort) const {
-	inReadSync(m_sync);
-	p_stream->write_object(m_data.get_ptr(),m_data.get_size(),p_abort);
+	auto blob = fb2k::configStore::get()->getConfigBlob(formatName(), m_initial);
+	if (blob.is_valid()) p_stream->write(blob->data(), blob->size(), p_abort);
 }
 
 void config_object_impl::set_data(stream_reader * p_stream,abort_callback & p_abort,bool p_notify) {
 	core_api::ensure_main_thread();
 
 	{
-		inWriteSync(m_sync);
-		m_data.set_size(0);
+		pfc::mem_block data;
 		enum {delta = 1024};
 		t_uint8 buffer[delta];
 		for(;;)
@@ -194,9 +197,46 @@ void config_object_impl::set_data(stream_reader * p_stream,abort_callback & p_ab
 			
 			if (delta_done > 0)
 			{
-				m_data.append_fromptr(buffer,delta_done);
+				data.append_fromptr(buffer,delta_done);
 			}
 			
+			if (delta_done != delta) break;
+		}
+
+		auto blob = fb2k::memBlock::blockWithData(std::move(data));
+		fb2k::configStore::get()->setConfigBlob(formatName(), blob);
+	}
+
+	if (p_notify) config_object_notify_manager::g_on_changed(this);
+}
+
+config_object_impl::config_object_impl(const GUID & p_guid,const void * p_data,t_size p_bytes) : cfg_var_reader(p_guid)
+{
+	if (p_bytes > 0) m_initial = fb2k::makeMemBlock(p_data, p_bytes);
+}
+#else // FOOBAR2020
+void config_object_impl::get_data(stream_writer* p_stream, abort_callback& p_abort) const {
+	inReadSync(m_sync);
+	p_stream->write_object(m_data.get_ptr(), m_data.get_size(), p_abort);
+}
+
+void config_object_impl::set_data(stream_reader* p_stream, abort_callback& p_abort, bool p_notify) {
+	core_api::ensure_main_thread();
+
+	{
+		inWriteSync(m_sync);
+		m_data.set_size(0);
+		enum { delta = 1024 };
+		t_uint8 buffer[delta];
+		for (;;)
+		{
+			t_size delta_done = p_stream->read(buffer, delta, p_abort);
+
+			if (delta_done > 0)
+			{
+				m_data.append_fromptr(buffer, delta_done);
+			}
+
 			if (delta_done != delta) break;
 		}
 	}
@@ -204,7 +244,8 @@ void config_object_impl::set_data(stream_reader * p_stream,abort_callback & p_ab
 	if (p_notify) config_object_notify_manager::g_on_changed(this);
 }
 
-config_object_impl::config_object_impl(const GUID & p_guid,const void * p_data,t_size p_bytes) : cfg_var(p_guid)
+config_object_impl::config_object_impl(const GUID& p_guid, const void* p_data, t_size p_bytes) : cfg_var(p_guid)
 {
-	m_data.set_data_fromptr((const t_uint8*)p_data,p_bytes);
+	m_data.set_data_fromptr((const t_uint8*)p_data, p_bytes);
 }
+#endif

@@ -1,4 +1,6 @@
-#include "foobar2000.h"
+#include "foobar2000-sdk-pch.h"
+#include "threaded_process.h"
+#include "advconfig.h"
 
 void threaded_process_status::set_progress(t_size p_state,t_size p_max)
 {
@@ -25,13 +27,15 @@ void threaded_process_status::set_progress_secondary_float(double p_state)
 }
 
 
-bool threaded_process::g_run_modal(service_ptr_t<threaded_process_callback> p_callback,unsigned p_flags,HWND p_parent,const char * p_title,t_size p_title_len)
+bool threaded_process::g_run_modal(service_ptr_t<threaded_process_callback> p_callback,unsigned p_flags,fb2k::hwnd_t p_parent,const char * p_title,t_size p_title_len)
 {
+	PFC_ASSERT( core_api::is_main_thread() );
 	return threaded_process::get()->run_modal(p_callback,p_flags,p_parent,p_title,p_title_len);
 }
 
-bool threaded_process::g_run_modeless(service_ptr_t<threaded_process_callback> p_callback,unsigned p_flags,HWND p_parent,const char * p_title,t_size p_title_len)
+bool threaded_process::g_run_modeless(service_ptr_t<threaded_process_callback> p_callback,unsigned p_flags,fb2k::hwnd_t p_parent,const char * p_title,t_size p_title_len)
 {
+	PFC_ASSERT( core_api::is_main_thread() );
 	return threaded_process::get()->run_modeless(p_callback,p_flags,p_parent,p_title,p_title_len);
 }
 
@@ -55,8 +59,9 @@ void threaded_process_status::set_items(pfc::list_base_const_t<const char*> cons
 	if (count == 1) { set_item_path(items[0]); }
 	pfc::string8 acc;
 
+    filesystem::ptr fs;
 	for (size_t w = 0; w < count; ++w) {
-		pfc::string8 name = pfc::string_filename_ext(items[w]);
+		pfc::string8 name = fb2k::filename_ext(items[w], fs);
 		if (w > 0 && acc.length() + name.length() > set_items_max_characters) {
 			acc << " and " << (count - w) << " more";
 			break;
@@ -74,8 +79,9 @@ void threaded_process_status::set_items(metadb_handle_list_cref items) {
 	if ( count == 1 ) { set_item_path(items[0]->get_path()); }
 	pfc::string8 acc;
 	
+    filesystem::ptr fs;
 	for( size_t w = 0; w < count; ++w ) {
-		pfc::string8 name = pfc::string_filename_ext(items[w]->get_path());
+		pfc::string8 name = fb2k::filename_ext(items[w]->get_path(), fs);
 		if ( w > 0 && acc.length() + name.length() > set_items_max_characters) {
 			acc << " and " << (count-w) << " more";
 			break;

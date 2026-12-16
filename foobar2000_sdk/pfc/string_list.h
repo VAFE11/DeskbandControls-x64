@@ -1,5 +1,7 @@
 #pragma once
 
+#include "list.h"
+
 namespace pfc {
 
 	typedef list_base_const_t<const char*> string_list_const;
@@ -7,8 +9,8 @@ namespace pfc {
 	class string_list_impl : public string_list_const
 	{
 	public:
-		t_size get_count() const {return m_data.get_size();}
-		void get_item_ex(const char* & p_out, t_size n) const {p_out = m_data[n];}
+		t_size get_count() const final {return m_data.get_size();}
+		void get_item_ex(const char* & p_out, t_size n) const final {p_out = m_data[n];}
 
 		const char * operator[] (t_size n) const {return m_data[n];}
 		void add_item(const char * p_string) {pfc::append_t(m_data, p_string);}
@@ -23,6 +25,9 @@ namespace pfc {
 		template<typename t_what> string_list_impl & operator|=(const string_list_impl & p_source) {_append(p_source); return *this;}
 		template<typename t_what> string_list_impl & operator+=(const t_what & p_source) {pfc::append_t(m_data, p_source); return *this;}
 
+		void set_item(size_t idx, const char* str) { m_data[idx] = str; }
+
+		void remove_mask(bit_array const& mask) { pfc::remove_mask_t(m_data, mask); }
 	private:
 		template<typename t_what> void _append(const t_what & p_source) {
 			const t_size toadd = p_source.get_size(), base = m_data.get_size();
