@@ -21,7 +21,9 @@ Changes are limited to what the x64 port requires:
 - default foobar2000 folder is now `%PROGRAMFILES%\foobar2000`
 - x64 packaging script and complete removal script
 
-**Status: working.** Tested by the maintainer with foobar2000 2.26.4 x64 on Windows 10 (build 19045), including an installation from scratch. Other configurations have not been tested.
+Version 3.7.2 also updates Newtonsoft.Json to 13.0.4, which fixes [CVE-2024-21907](https://github.com/advisories/GHSA-5crp-9r3c-p9vr).
+
+**Status:** the first x64 build (3.7.1) was tested by the maintainer with foobar2000 2.26.4 x64 on Windows 10 (build 19045), including an installation from scratch. Version 3.7.2 has not been tested in foobar2000 yet. Other configurations have not been tested.
 
 ### AI usage disclosure
 

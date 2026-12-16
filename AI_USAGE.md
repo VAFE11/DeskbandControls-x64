@@ -30,6 +30,8 @@ Last updated: 2026-12-16
 | `foobar2000_sdk` (three `.vcxproj` files) | Toolset set to the installed Visual Studio default. SDK source code is unchanged |
 | `dcmFoobar2000/Configuration/ConfigurationModel.cs` | Default foobar2000 folder |
 | `dcmWeather/dcmWeather.csproj` | Reference to `DeskbandBridge` made independent of the platform |
+| C# projects and their `packages.config` | Newtonsoft.Json updated from 12.0.3 to 13.0.4 (3.7.2) |
+| `DeskbandBridge/DeskbandBridge.h`, `Output/!readme.txt` | Version number and changelog (3.7.2) |
 | `nuget.config` | Package source used to restore dependencies |
 | `Output/dev_package_plugin_x64.ps1` | New packaging script |
 | `Output/clean_uninstall.ps1`, `Output/clean_uninstall.cmd` | New complete removal script |
@@ -44,8 +46,9 @@ Done by the AI assistant:
 - the complete solution builds in Release x64
 - the plugin also still builds in Release Win32
 - the removal script was run in simulation mode (`-WhatIf`)
+- for 3.7.2: two existing settings files were loaded and saved with the 3.7.1 and 3.7.2 libraries, with identical results, and deeply nested JSON is now rejected
 
-Done by the maintainer on 2026-12-16, with foobar2000 2.26.4 x64 on Windows 10 (build 19045):
+Done by the maintainer on 2026-12-16 with the first x64 build (3.7.1), foobar2000 2.26.4 x64 and Windows 10 (build 19045):
 
 - removal of the previous 32-bit era installation with the removal script
 - installation from scratch with the x64 package
@@ -53,6 +56,7 @@ Done by the maintainer on 2026-12-16, with foobar2000 2.26.4 x64 on Windows 10 (
 
 Not done:
 
+- use of version 3.7.2 in foobar2000, and update from 3.7.1 to 3.7.2
 - tests on other versions of Windows or foobar2000
 - use of the Win32 build made with the new SDK (it was only compiled)
 - an independent review of the code by a developer
