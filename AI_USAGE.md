@@ -1,0 +1,59 @@
+# AI usage disclosure
+
+This document describes how artificial intelligence was used in this fork of Deskband Controls.
+
+Last updated: 2026-12-16
+
+## Summary
+
+| | |
+|---|---|
+| Tool | Claude Code (Anthropic) |
+| Model | Claude Opus 5.5 |
+| Scope | Port of the foobar2000 component from 32-bit to 64-bit (x64) |
+| Original code (up to version 3.7.1) | Written by Eldarien, not part of this AI-assisted work |
+| foobar2000 SDK | Official SDK by Peter Pawlowski, not AI-generated |
+| AI features in the component | None. The component contains no AI and sends no data to any AI service |
+
+## Who did what
+
+**The maintainer of this fork (VAFE11)** started the project, provided the original source code and the SDK, set the scope (only the changes needed for x64), and is responsible for testing in foobar2000 and for publishing.
+
+**The AI assistant** analysed the code, proposed the plan, wrote the changes listed below, ran the builds and drafted this document and the README additions.
+
+## AI-written changes
+
+| Files | Change |
+|---|---|
+| `DeskbandPlugin/deskband_actions.cpp` | Lengths, counts and indexes are sent as 32-bit integers and audio samples as 32-bit floats, as the deskband expects. One comparison adapted to the new SDK |
+| `DeskbandPlugin.vcxproj`, `DeskbandBridge.vcxproj`, `DeskbandControls.sln` | x64 configurations, current toolset and Windows SDK, C++20 for the plugin |
+| `foobar2000_sdk` (three `.vcxproj` files) | Toolset set to the installed Visual Studio default. SDK source code is unchanged |
+| `dcmFoobar2000/Configuration/ConfigurationModel.cs` | Default foobar2000 folder |
+| `dcmWeather/dcmWeather.csproj` | Reference to `DeskbandBridge` made independent of the platform |
+| `nuget.config` | Package source used to restore dependencies |
+| `Output/dev_package_plugin_x64.ps1` | New packaging script |
+| `Output/clean_uninstall.ps1`, `Output/clean_uninstall.cmd` | New complete removal script |
+| `README.md`, `AI_USAGE.md` | Documentation of this fork |
+
+The exact changes can be reviewed in the git history, after the commit "Add README.md for DeskbandControls project" (`b6e6035`).
+
+## Verification
+
+Done by the AI assistant:
+
+- the complete solution builds in Release x64
+- the plugin also still builds in Release Win32
+- the removal script was run in simulation mode (`-WhatIf`) only
+
+Not done yet:
+
+- loading and using the x64 component in foobar2000
+- installation from scratch with the x64 package
+- a real run of the removal script
+- an independent review of the code by a developer
+
+AI-generated code can contain errors, so treat this port as experimental until these points are completed. Problems can be reported in the issues of this repository.
+
+## License
+
+This fork, including the AI-assisted changes, is distributed under the GNU GPL v3, like the original project.

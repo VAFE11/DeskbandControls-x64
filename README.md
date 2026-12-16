@@ -9,6 +9,26 @@ See this forum thread for more details: https://hydrogenaudio.org/index.php/topi
 
 ---
 
+## About this fork
+
+This is a modified version of [Eldarien/DeskbandControls](https://github.com/Eldarien/DeskbandControls) 3.7.1, started in December 2026 to support **foobar2000 64-bit (x64)**. All credit for the original component goes to Eldarien. Like the original, it is distributed under the GNU GPL v3 (see [LICENSE](LICENSE)).
+
+Changes are limited to what the x64 port requires:
+
+- foobar2000 SDK updated to the 2026-12-03 release
+- x64 build configurations
+- data sent by the plugin to the deskband keeps the same 32-bit layout in x64 builds
+- default foobar2000 folder is now `%PROGRAMFILES%\foobar2000`
+- x64 packaging script and complete removal script
+
+**Status: experimental.** The x64 build compiles, but has not been validated in foobar2000 yet.
+
+### AI usage disclosure
+
+The x64 port was written with the help of an AI assistant (Claude Code, by Anthropic). See [AI_USAGE.md](AI_USAGE.md) for what was generated, how it was checked and what was not.
+
+---
+
 ## Overview
 
 DeskbandControls is a .NET-based Windows deskband application that hosts modular UI components for controlling and visualizing foobar2000 playback.
@@ -88,6 +108,16 @@ Modules are dynamically composed and rendered inside a single deskband container
 2. Install DeskbandControls package
 3. Register/select DeskbandControls in Windows taskbar toolbars:
    - Right click taskbar → Toolbars → DeskbandControls
+
+### Complete removal
+
+To remove every trace of the component, 32-bit or 64-bit (for example to test an installation from scratch):
+
+1. Right click taskbar → Toolbars → untick Deskband Controls
+2. Close foobar2000
+3. Run `Output\clean_uninstall.cmd` as your normal user, it asks for elevation when needed
+
+Run `Output\clean_uninstall.cmd -WhatIf` first to list what would be removed. Settings are moved to a backup folder in `%APPDATA%`; use `-KeepSettings` to leave them in place. For a portable foobar2000, add `-FoobarPath "D:\path\to\foobar2000"`.
 
 ---
 
@@ -197,5 +227,18 @@ No. It is tightly coupled to foobar2000 via the dcmFoobar2000 bridge.
 - Must be compiled for x86/x64 depending on Explorer host
 - Registration required for COM deskband component
 - foobar2000 plugin must match architecture
+
+### Building the x64 component
+
+Built with Visual Studio 2026 and these components: Desktop development with C++ (with ATL and C++/CLI support), .NET desktop development, .NET Framework 4.8 targeting pack.
+
+From a Developer PowerShell, in the repository folder:
+
+```
+msbuild DeskbandControls.sln /restore /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=x64
+powershell -ExecutionPolicy Bypass -File Output\dev_package_plugin_x64.ps1
+```
+
+The package is created in `Output\bin\foo_deskband_controls_x64.fb2k-component`.
 
 See Output directory for details.
