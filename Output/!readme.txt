@@ -26,6 +26,13 @@ Greetings from Ukraine!
 --
 ** Changelog:
 
+December 16 2026
+  * Version 3.7.2 (x64 fork: https://github.com/VAFE11/DeskbandControlsx64)
+  + Added support for foobar2000 64-bit.
+  - Default path to foobar2000 folder is now %PROGRAMFILES%\foobar2000.
+  - Updated Newtonsoft.Json to 13.0.4 (fixes CVE-2024-21907).
+  - Updated foobar2000 SDK to 2026-12-03.
+
 January 18 2020
   * Version 3.7.1
   - fixed crash when stopping playback while in different playlist.
