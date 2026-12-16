@@ -48,15 +48,16 @@ Done by the AI assistant:
 - the removal script was run in simulation mode (`-WhatIf`)
 - for 3.7.2: two existing settings files were loaded and saved with the 3.7.1 and 3.7.2 libraries, with identical results, and deeply nested JSON is now rejected
 
-Done by the maintainer on 2026-12-16 with the first x64 build (3.7.1), foobar2000 2.26.4 x64 and Windows 10 (build 19045):
+Done by the maintainer on 2026-12-16, with foobar2000 2.26.4 x64 on Windows 10 (build 19045). The first three points were done with the first x64 build (3.7.1):
 
 - removal of the previous 32-bit era installation with the removal script
 - installation from scratch with the x64 package
 - use of the component in foobar2000, with no problem found
+- update from 3.7.1 to 3.7.2, with no problem found
 
 Not done:
 
-- use of version 3.7.2 in foobar2000, and update from 3.7.1 to 3.7.2
+- installation of version 3.7.2 from scratch (only the update was tested)
 - tests on other versions of Windows or foobar2000
 - use of the Win32 build made with the new SDK (it was only compiled)
 - an independent review of the code by a developer
