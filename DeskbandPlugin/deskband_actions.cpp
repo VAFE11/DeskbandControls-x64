@@ -17,6 +17,11 @@ namespace deskband_actions
 	static t_size last_playlist_current_index = 0;
 	static t_size last_playlist = 0;
 
+	// Wire format: the deskband (C#) reads lengths, counts and indexes as 32 bit integers and
+	// audio samples as 32 bit floats. t_size and audio_sample are 64 bit wide in x64 builds,
+	// so never write them directly to WM_COPYDATA buffers, use wire_size and float instead.
+	typedef t_uint32 wire_size;
+
 	void send_command(int cmd, PVOID data, size_t size)
 	{
 		HWND dw = FindWindow(NULL, TEXT(DESKBAND_MSGWINDOW_TITLE));
@@ -24,7 +29,7 @@ namespace deskband_actions
 		{
 			COPYDATASTRUCT cds;
 			cds.dwData = cmd;
-			cds.cbData = size;
+			cds.cbData = (DWORD)size;
 			cds.lpData = data;
 			SendMessage(dw, WM_COPYDATA, (WPARAM)core_api::get_main_window(), (LPARAM)&cds);
 		}
@@ -54,13 +59,13 @@ namespace deskband_actions
 	void send_track_text(GUID id, pfc::string8 text)
 	{
 		const char *textPtr = text.get_ptr();
-		size_t textLen = strlen(textPtr);
-		size_t size = sizeof(GUID) + sizeof(size_t) + textLen + 1;
+		wire_size textLen = (wire_size)strlen(textPtr);
+		size_t size = sizeof(GUID) + sizeof(textLen) + textLen + 1;
 
 		char *data = (char *)malloc(size);
 		memcpy(data, &id, sizeof(GUID));
-		memcpy(data + sizeof(GUID), &textLen, sizeof(size_t));
-		memcpy(data + sizeof(GUID) + sizeof(size_t), textPtr, textLen);
+		memcpy(data + sizeof(GUID), &textLen, sizeof(textLen));
+		memcpy(data + sizeof(GUID) + sizeof(textLen), textPtr, textLen);
 
 		send_command(DESKBAND_CMD_Text, data, size);
 
@@ -109,7 +114,7 @@ namespace deskband_actions
 		static_api_ptr_t<playback_control> control;
 		metadb_handle_ptr current_item;
 		control->get_now_playing(current_item);
-		t_size current_index = current_item != 0 ? meta_list.find_item(current_item) : 0;
+		t_size current_index = current_item.is_valid() ? meta_list.find_item(current_item) : 0;
 		last_playlist_current_index = current_index;
 
 		t_size count = formatted_list.get_count();
@@ -120,23 +125,25 @@ namespace deskband_actions
 			total_len += strlen(item);
 		}
 
-		t_size size = sizeof(t_size) * 2 + sizeof(t_size) * count + total_len + 1; // current_index, count, [] of len:text
+		t_size size = sizeof(wire_size) * 2 + sizeof(wire_size) * count + total_len + 1; // current_index, count, [] of len:text
 		char *data = (char *)malloc(size);
 		char *p = data;
 
-		memcpy(p, &current_index, sizeof(t_size)); // current_index
-		p += sizeof(t_size);
+		wire_size wire_index = (wire_size)current_index; // pfc_infinite (item not found) becomes -1 on the C# side
+		memcpy(p, &wire_index, sizeof(wire_size)); // current_index
+		p += sizeof(wire_size);
 
-		memcpy(p, &count, sizeof(t_size)); // count
-		p += sizeof(t_size);
+		wire_size wire_count = (wire_size)count;
+		memcpy(p, &wire_count, sizeof(wire_size)); // count
+		p += sizeof(wire_size);
 
 		for (t_size index = 0; index < count; index++)
 		{
 			auto item = formatted_list.get_item(index);
-			t_size len = strlen(item);
+			wire_size len = (wire_size)strlen(item);
 
-			memcpy(p, &len, sizeof(t_size)); // len
-			p += sizeof(t_size);
+			memcpy(p, &len, sizeof(wire_size)); // len
+			p += sizeof(wire_size);
 
 			memcpy(p, item, len); // string bytes
 			p += len;
@@ -228,11 +235,12 @@ namespace deskband_actions
 				last_album_art_stub = stub;
 			}
 
-			size_t size = sizeof(len) + len + sizeof(stub);
+			wire_size wire_len = (wire_size)len;
+			size_t size = sizeof(wire_len) + len + sizeof(stub);
 			char *data = (char *)malloc(size);
-			memcpy(data, &len, sizeof(len));
-			memcpy(data + sizeof(len), art, len);
-			memcpy(data + sizeof(len) + len, &stub, sizeof(stub));
+			memcpy(data, &wire_len, sizeof(wire_len));
+			memcpy(data + sizeof(wire_len), art, len);
+			memcpy(data + sizeof(wire_len) + len, &stub, sizeof(stub));
 
 			send_command(DESKBAND_CMD_AlbumArt, data, size);
 
@@ -262,12 +270,12 @@ namespace deskband_actions
 	void send_version()
 	{
 		const char *textPtr = DESKBAND_CONTROLS_VERSION;
-		size_t  textLen = strlen(textPtr);
-		size_t size = sizeof(size_t) + textLen + 1;
+		wire_size textLen = (wire_size)strlen(textPtr);
+		size_t size = sizeof(textLen) + textLen + 1;
 
 		char *data = (char *)malloc(size);
-		memcpy(data, &textLen, sizeof(size_t));
-		memcpy(data + sizeof(size_t), textPtr, textLen);
+		memcpy(data, &textLen, sizeof(textLen));
+		memcpy(data + sizeof(textLen), textPtr, textLen);
 
 		send_command(DESKBAND_CMD_Version, data, size);
 
@@ -292,15 +300,15 @@ namespace deskband_actions
 			vis_stream->get_chunk_absolute(chunk, time, length);
 
 			t_uint32 channel_count = chunk.get_channel_count();
-			t_uint32 sample_count = chunk.get_sample_count();
+			t_uint32 sample_count = (t_uint32)chunk.get_sample_count();
 			const audio_sample* samples = chunk.get_data();
 
 			// size = channel_count + sample_count + samples
-			size_t size = sizeof(t_uint32) + sizeof(t_uint32) + sizeof(audio_sample) * sample_count;
+			size_t size = sizeof(t_uint32) + sizeof(t_uint32) + sizeof(float) * sample_count;
 			char* data = (char*)malloc(size);
 			memcpy(data, &channel_count, sizeof(t_uint32));
 			memcpy(data + sizeof(t_uint32), &sample_count, sizeof(t_uint32));
-			memcpy(data + sizeof(t_uint32) + sizeof(t_uint32), samples, sizeof(audio_sample) * sample_count);
+			audio_math::convert(samples, (float*)(data + sizeof(t_uint32) + sizeof(t_uint32)), sample_count); // audio_sample is double in x64 builds
 
 			send_command(DESKBAND_CMD_VisualizationData, data, size);
 

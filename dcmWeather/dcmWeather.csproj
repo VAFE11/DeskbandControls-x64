@@ -40,9 +40,6 @@
     <AssemblyOriginatorKeyFile>..\DeskbandControls.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="DeskbandBridge">
-      <HintPath>..\DeskbandBridge\Debug\DeskbandBridge.dll</HintPath>
-    </Reference>
     <Reference Include="Newtonsoft.Json, Version=12.0.0.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed, processorArchitecture=MSIL">
       <HintPath>..\packages\Newtonsoft.Json.12.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
     </Reference>
@@ -68,6 +65,10 @@
     <ProjectReference Include="..\Deskband.Core\Deskband.Core.csproj">
       <Project>{c6b667f2-fd55-4bf6-8266-aef34fdf1f62}</Project>
       <Name>Deskband.Core</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\DeskbandBridge\DeskbandBridge.vcxproj">
+      <Project>{e8118efe-0f51-4bda-a728-a69636c48631}</Project>
+      <Name>DeskbandBridge</Name>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
