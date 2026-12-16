@@ -27,6 +27,11 @@ Greetings from Ukraine!
 ** Changelog:
 
 December 16 2026
+  * Version 3.7.3
+  + New settings window with standard Windows controls.
+  - Mouse wheel and tooltip no longer react when another window covers the controls.
+
+December 16 2026
   * Version 3.7.2 (x64 fork: https://github.com/VAFE11/DeskbandControlsx64)
   + Added support for foobar2000 64-bit.
   - Default path to foobar2000 folder is now %PROGRAMFILES%\foobar2000.

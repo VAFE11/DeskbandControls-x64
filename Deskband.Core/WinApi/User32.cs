@@ -73,6 +73,12 @@ namespace Deskband.Core.WinApi
         public static extern int UnhookWindowsHookEx(IntPtr idHook);
 
         [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT point);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]

@@ -149,6 +149,17 @@ namespace Deskband.UI
             return entry != null ? entry.Id : (Guid?)null;
         }
 
+        /// <summary>
+        /// Global mouse hook reports coordinates only, so check that the window under the cursor is really
+        /// the one hosting the modules (taskbar or floating window) and not another window covering it.
+        /// </summary>
+        public bool IsExposedAt(Point globalPoint)
+        {
+            var hit = User32.WindowFromPoint(new WinApiTypes.POINT { X = globalPoint.X, Y = globalPoint.Y });
+            return hit != IntPtr.Zero
+                && User32.GetAncestor(hit, WinApiTypes.GA_ROOT) == User32.GetAncestor(Handle, WinApiTypes.GA_ROOT);
+        }
+
         public Rectangle GetModuleScreenRectangle(Guid id)
         {
             var entry = _entries.FirstOrDefault(x => x.Id == id);

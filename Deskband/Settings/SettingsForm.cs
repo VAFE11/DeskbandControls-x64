@@ -1,10 +1,9 @@
 ﻿using Deskband.Configuration;
-using Deskband.Console;
 using Deskband.Core.Configuration;
 using Deskband.Core.Interfaces;
+using Deskband.Core.WinApi;
 using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
@@ -12,43 +11,172 @@ using System.Windows.Forms;
 
 namespace Deskband.Settings
 {
-    public partial class SettingsForm : Form
+    [System.ComponentModel.DesignerCategory("Code")]
+    public class SettingsForm : Form
     {
+        private const string NewProfile = "< New profile >";
+
         readonly ConfigurationProvider _config;
-        readonly ISizeProvider _sp;
-        readonly ConsoleHandler _console;
         readonly IEnumerable<IModule> _modules;
 
         public event EventHandler OnApply;
 
         private SettingsModel _settingsModel;
 
-        public SettingsForm(ConfigurationProvider config, ISizeProvider sp, ConsoleHandler console, IEnumerable<IModule> modules)
+        private readonly float _scaleFactor;
+        private readonly Font _titleFont;
+
+        private TreeView tvItems;
+        private SettingsPage _page;
+        private Label lblTitle;
+        private FlowLayoutPanel _commands;
+        private ComboBox cbProfiles;
+        private Button btnLoad;
+        private Button btnDeleteProfile;
+
+        public SettingsForm(ConfigurationProvider config, IEnumerable<IModule> modules)
         {
             _config = config;
-            _sp = sp;
-            _console = console;
             _modules = modules;
-            
-            InitializeComponent();
 
+            Application.EnableVisualStyles();
+
+            Font = new Font("Segoe UI", 9F);
+            _titleFont = new Font("Segoe UI", 11F, FontStyle.Bold);
+            using (var g = CreateGraphics()) _scaleFactor = g.DpiX / WinApiTypes.USER_DEFAULT_SCREEN_DPI;
+
+            CreateControls();
             LoadProfilesList();
-
-            cbProfiles.SelectedIndexChanged += CbProfiles_SelectedIndexChanged;
-            btnDeleteProfile.Click += BtnDeleteProfile_Click;
-            btnSave.Click += BtnSave_Click;
-            btnLoad.Click += BtnLoad_Click;
-            btnOK.Click += BtnOK_Click;
-            btnApply.Click += BtnApply_Click;
-            btnCancel.Click += BtnCancel_Click;
-            tvItems.AfterSelect += TvItems_AfterSelect;
-
             LoadConfiguration();
         }
 
-        private void SettingsForm_Shown(object sender, EventArgs e)
+        private int S(int value) => (int)Math.Round(value * _scaleFactor);
+
+        private void CreateControls()
         {
+            SuspendLayout();
+
+            AutoScaleMode = AutoScaleMode.None; // sizes are scaled with S()
+            Text = "Deskband Controls Settings";
+            BackColor = SystemColors.Window;
+            ClientSize = new Size(S(800), S(560));
+            MinimumSize = new Size(S(780), S(420));
+            MinimizeBox = false;
+            ShowIcon = false;
+            StartPosition = FormStartPosition.CenterScreen;
+
+            tvItems = new TreeView
+            {
+                Dock = DockStyle.Left,
+                Width = S(215),
+                BorderStyle = BorderStyle.None,
+                BackColor = SystemColors.Window,
+                HideSelection = false,
+                HotTracking = true,
+                ShowLines = true,
+                ShowRootLines = true,
+                Indent = S(18),
+                ItemHeight = S(20)
+            };
+            tvItems.HandleCreated += (s, e) => UxTheme.SetWindowTheme(tvItems.Handle, "Explorer", null);
+            tvItems.AfterSelect += TvItems_AfterSelect;
+
+            _page = new SettingsPage(S, Font) { Dock = DockStyle.Fill };
+            _page.ValueEdited += Page_ValueEdited;
+
+            // Page title and commands
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(34), ColumnCount = 2, Padding = new Padding(S(6), 0, S(6), 0) };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            lblTitle = new Label { Font = _titleFont, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
+            _commands = CreateButtonPanel();
+            header.Controls.Add(lblTitle, 0, 0);
+            header.Controls.Add(_commands, 1, 0);
+
+            // Profiles and dialog buttons
+            var footer = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = S(38), ColumnCount = 3, BackColor = SystemColors.Control, Padding = new Padding(S(10), 0, S(10), 0) };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var profiles = CreateButtonPanel();
+            cbProfiles = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(170), Margin = new Padding(0, S(1), S(6), 0) };
+            cbProfiles.SelectedIndexChanged += (s, e) => UpdateProfileButtons();
+            btnLoad = CreateButton("Load && Apply", 95, BtnLoad_Click);
+            btnDeleteProfile = CreateButton("Delete", 65, BtnDeleteProfile_Click);
+            profiles.Controls.Add(new Label { Text = "Profile:", AutoSize = true, Margin = new Padding(0, S(5), S(6), 0) });
+            profiles.Controls.Add(cbProfiles);
+            profiles.Controls.Add(btnLoad);
+            profiles.Controls.Add(CreateButton("Apply && Save", 95, BtnSave_Click));
+            profiles.Controls.Add(btnDeleteProfile);
+
+            var dialogButtons = CreateButtonPanel();
+            dialogButtons.Controls.Add(CreateButton("OK", 75, (s, e) => { Apply(); Close(); }));
+            dialogButtons.Controls.Add(CreateButton("Cancel", 75, (s, e) => Close()));
+            dialogButtons.Controls.Add(CreateButton("Apply", 75, (s, e) => Apply()));
+
+            footer.Controls.Add(profiles, 0, 0);
+            footer.Controls.Add(dialogButtons, 2, 0);
+
+            // Docking is done from the last control to the first one
+            Controls.Add(_page);
+            Controls.Add(CreateLine(DockStyle.Top));
+            Controls.Add(header);
+            Controls.Add(CreateLine(DockStyle.Left));
+            Controls.Add(tvItems);
+            Controls.Add(CreateLine(DockStyle.Bottom));
+            Controls.Add(footer);
+
+            // Explorer runs the message loop, so dialog keys are not processed by Windows Forms
+            KeyPreview = true;
+            KeyDown += SettingsForm_KeyDown;
+
+            ResumeLayout(true);
+        }
+
+        private static Control CreateLine(DockStyle dock)
+        {
+            return new Panel { Dock = dock, Size = new Size(1, 1), BackColor = SystemColors.ControlDark };
+        }
+
+        private static FlowLayoutPanel CreateButtonPanel()
+        {
+            return new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Anchor = AnchorStyles.None };
+        }
+
+        private Button CreateButton(string text, int width, EventHandler onClick)
+        {
+            var button = new Button { Text = text, FlatStyle = FlatStyle.System, Size = new Size(S(width), S(26)), Margin = new Padding(S(3), 0, S(3), 0) };
+            button.Click += onClick;
+            return button;
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
             tvItems.Focus();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) _titleFont.Dispose();
+        }
+
+        private void SettingsForm_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Tab && !e.Control && !e.Alt)
+            {
+                SelectNextControl(ActiveControl, !e.Shift, true, true, true);
+                e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Escape && (ActiveControl as ComboBox)?.DroppedDown != true)
+            {
+                e.SuppressKeyPress = true;
+                Close();
+            }
         }
 
         private void LoadConfiguration()
@@ -59,19 +187,19 @@ namespace Deskband.Settings
             _settingsModel = sm;
 
             BuildTreeView();
+            tvItems.SelectedNode = tvItems.Nodes[0];
         }
 
         private void LoadProfilesList()
         {
             cbProfiles.Items.Clear();
-            cbProfiles.Items.Add("< New profile >");
-            cbProfiles.SelectedIndex = 0;
+            cbProfiles.Items.Add(NewProfile);
             foreach (var p in _config.GetProfiles()) cbProfiles.Items.Add(p);
-
-            CbProfiles_SelectedIndexChanged(cbProfiles, EventArgs.Empty);
+            cbProfiles.SelectedIndex = 0;
+            UpdateProfileButtons();
         }
 
-        private void CbProfiles_SelectedIndexChanged(object sender, EventArgs e)
+        private void UpdateProfileButtons()
         {
             var isNew = cbProfiles.SelectedIndex == 0;
             btnLoad.Enabled = !isNew;
@@ -81,7 +209,7 @@ namespace Deskband.Settings
         private void BtnDeleteProfile_Click(object sender, EventArgs e)
         {
             var profileName = cbProfiles.SelectedItem.ToString();
-            var q = MessageBox.Show($"Are you sure to delete profile \"{profileName}\"?", "", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var q = MessageBox.Show(this, $"Are you sure to delete profile \"{profileName}\"?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (q != DialogResult.Yes)
                 return;
 
@@ -91,151 +219,91 @@ namespace Deskband.Settings
 
         private void BtnSave_Click(object sender, EventArgs e)
         {
-            var profileName = cbProfiles.SelectedItem.ToString();
-            if (profileName.StartsWith("<"))
-            {
-                profileName = Microsoft.VisualBasic.Interaction.InputBox("Enter new profile name:", " ", "", -1, -1);
-            }
+            var profileName = cbProfiles.SelectedIndex == 0
+                ? Microsoft.VisualBasic.Interaction.InputBox("Enter new profile name:", Text, "", -1, -1)
+                : cbProfiles.SelectedItem.ToString();
             if (String.IsNullOrWhiteSpace(profileName))
                 return;
 
             if (_config.ProfileExists(profileName))
             {
-                var q = MessageBox.Show($"Profile \"{profileName}\" already exists. Overwrite?", "", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                var q = MessageBox.Show(this, $"Profile \"{profileName}\" already exists. Overwrite?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (q != DialogResult.Yes)
                     return;
             }
 
-            BtnApply_Click(sender, e);
+            Apply();
             _config.Save(profileName);
             LoadProfilesList();
         }
 
         private void BtnLoad_Click(object sender, EventArgs e)
         {
-            var profileName = cbProfiles.SelectedItem.ToString();
-            _config.Load(profileName);
+            _config.Load(cbProfiles.SelectedItem.ToString());
 
             LoadConfiguration();
-            BtnApply_Click(sender, e);
-
-            tvItems.SelectedNode = tvItems.Nodes[0];
+            Apply();
         }
 
-        private void BtnOK_Click(object sender, EventArgs e)
+        private void Apply()
         {
-            BtnApply_Click(sender, e);
-            Close();
-        }
-
-        private void BtnApply_Click(object sender, EventArgs e)
-        {
-            foreach (var m in _settingsModel.SettingsModels.Cast<ConfigurationObjectBase>())
+            foreach (var m in _settingsModel.SettingsModels)
                 _config.UpdateConfiguration(m);
 
             OnApply?.Invoke(this, EventArgs.Empty);
-
-            var obj = pgSettings.SelectedObject;
-            BuildTreeView();
-            SelectNodeForObject(obj);
         }
 
-        private void BtnCancel_Click(object sender, EventArgs e)
+        private void Page_ValueEdited(string propertyName)
         {
-            Close();
+            // Keep the name of text items up to date in the tree
+            var node = tvItems.SelectedNode;
+            if (propertyName == nameof(SettingsObject.Name) && node?.Tag is NodeData nodeData && nodeData.DataType == NodeDataType.Item)
+            {
+                node.Text = nodeData.ItemData.ToString();
+                lblTitle.Text = node.Text;
+            }
         }
 
         private void TvItems_AfterSelect(object sender, TreeViewEventArgs ea)
         {
-            var nodeData = ea.Node.Tag as NodeData;
-            var text = ea.Node.Text;
+            var node = ea.Node;
+            var nodeData = node.Tag as NodeData;
+            object settings = null;
             if (nodeData == null)
             {
-                pgSettings.SelectedObject = ea.Node.Tag;
-                BindCommands(text, null, null, null);
+                settings = node.Tag;
+                BindCommands(null, null, null);
             }
             else if (nodeData.DataType == NodeDataType.Item)
             {
-                pgSettings.SelectedObject = nodeData.ItemData;
-                BindCommands(text, nodeData.ItemData.GetType(), nodeData.ParentData, nodeData.ItemData);
+                settings = nodeData.ItemData;
+                BindCommands(nodeData.ItemData.GetType(), nodeData.ParentData, nodeData.ItemData);
             }
             else if (nodeData.DataType == NodeDataType.List)
             {
-                pgSettings.SelectedObject = null;
-                BindCommands(text, nodeData.ListPropertyInfo, nodeData.ItemData, null);
+                BindCommands(nodeData.ListPropertyInfo, nodeData.ItemData, null);
             }
 
-            ShowStubIfNoSettings();
+            lblTitle.Text = node.Text;
+            _page.ShowObject(settings, node.Nodes.Cast<TreeNode>()
+                .Select(n => new KeyValuePair<string, Action>(n.Text, () => tvItems.SelectedNode = n)));
         }
 
-        private List<Control> cmdControls = new List<Control>();
-
-        private void BindCommands(string text, MemberInfo memberInfo, object cmdInstance, object cmdArgument)
+        private void BindCommands(MemberInfo memberInfo, object cmdInstance, object cmdArgument)
         {
-            cmdControls.ForEach(ctrl => { this.Controls.Remove(ctrl); ctrl.Dispose(); });
-            cmdControls.Clear();
+            foreach (var button in _commands.Controls.Cast<Control>().ToList()) button.Dispose();
+            if (memberInfo == null) return;
 
-            int btnWidth = _sp.MakeInitialValue(100);
-            
-            if (memberInfo != null)
+            var commands = memberInfo.GetCustomAttributes(typeof(SettingsCommandAttribute), true).Cast<SettingsCommandAttribute>();
+            foreach (var cmd in commands.Where(x => x.IsAvailable(cmdInstance, cmdArgument)))
             {
-                var commands = memberInfo.GetCustomAttributes(typeof(SettingsCommandAttribute), true);
-                foreach (var cmd in commands.Cast<SettingsCommandAttribute>())
+                // The command replaces its own button, so run it once the click has been processed
+                _commands.Controls.Add(CreateButton(cmd.Name, 100, (s, e) => BeginInvoke((Action)(() =>
                 {
-                    if (cmd.IsAvailable(cmdInstance, cmdArgument))
-                    {
-                        var btn = new Button();
-                        btn.Click += (s, e) =>
-                        {
-                            var r = cmd.ExecuteCommand(cmdInstance, cmdArgument);
-                            BuildTreeView();
-                            SelectNodeForObject(r);
-                        };
-                        btn.Text = cmd.Name;
-                        btn.Width = btnWidth;
-                        btn.Height = _sp.MakeInitialValue(btn.Height);
-                        this.panel2.Controls.Add(btn);
-                        btn.BringToFront();
-                        cmdControls.Add(btn);
-                    }
-                }
-            }
-
-            int cmdIndex = 0;
-            int lastBtnLeft = ClientRectangle.Width;
-            int nextBtnLeft = lastBtnLeft - btnWidth - 3;
-            
-            foreach (var btn in cmdControls.Reverse<Control>())
-            {
-                btn.Left = nextBtnLeft;
-                lastBtnLeft = nextBtnLeft;
-                nextBtnLeft = nextBtnLeft - btnWidth - 3;
-
-                btn.Top = _sp.MakeInitialValue(10);
-                btn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                cmdIndex++;
-            }
-
-            var lbl = new Label();
-            lbl.Text = text;
-            lbl.Size = new Size(lastBtnLeft - pgSettings.Left, _sp.MakeInitialValue(25));
-            lbl.Left = pgSettings.Left;
-            lbl.Top = _sp.MakeInitialValue(8);
-            lbl.Font = new Font(this.Font.Name, 14, FontStyle.Bold);
-            lbl.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
-            this.panel2.Controls.Add(lbl);
-            lbl.BringToFront();
-            cmdControls.Add(lbl);
-        }
-
-        private void ShowStubIfNoSettings()
-        {
-            var view = pgSettings.GetType().GetField("gridView", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(pgSettings);
-            var pgItemList = (GridItemCollection)view.GetType()
-                .InvokeMember("GetAllGridEntries", BindingFlags.InvokeMethod | BindingFlags.NonPublic | BindingFlags.Instance, null, view, null);
-            if (pgItemList == null)
-            {
-                pgSettings.SelectedObject = new { Info = "Please select a subpage" };
+                    var r = cmd.ExecuteCommand(cmdInstance, cmdArgument);
+                    BuildTreeView();
+                    SelectNodeForObject(r);
+                }))));
             }
         }
 
@@ -359,6 +427,5 @@ namespace Deskband.Settings
             return node;
         }
 
-        
     }
 }

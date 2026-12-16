@@ -46,7 +46,7 @@ namespace dcmFoobar2000.Configuration
         [Category("Size")]
         public int Width { get; set; }
 
-        [Category("Size")]
+        [Category("Size"), DisplayName("Height")]
         public int Heigth { get; set; }
 
         [Category("Colors"), DisplayName("Primary Segment Color"), TypeConverter(typeof(ColorHexConverter))]

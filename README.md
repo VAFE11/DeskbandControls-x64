@@ -13,7 +13,7 @@ See this forum thread for more details: https://hydrogenaudio.org/index.php/topi
 
 This is a modified version of [Eldarien/DeskbandControls](https://github.com/Eldarien/DeskbandControls) 3.7.1, started in December 2026 to support **foobar2000 64-bit (x64)**. All credit for the original component goes to Eldarien. Like the original, it is distributed under the GNU GPL v3 (see [LICENSE](LICENSE)).
 
-Changes are limited to what the x64 port requires:
+Changes made for the x64 port:
 
 - foobar2000 SDK updated to the 2026-12-03 release
 - x64 build configurations
@@ -23,7 +23,12 @@ Changes are limited to what the x64 port requires:
 
 Version 3.7.2 also updates Newtonsoft.Json to 13.0.4, which fixes [CVE-2024-21907](https://github.com/advisories/GHSA-5crp-9r3c-p9vr).
 
-**Status: working.** Tested by the maintainer with foobar2000 2.26.4 x64 on Windows 10 (build 19045): installation from scratch (3.7.1 x64 build) and update to 3.7.2. Other configurations have not been tested.
+Version 3.7.3 adds:
+
+- the mouse wheel and the tooltip no longer react when another window (for example a full-screen one) covers the controls
+- new settings window with standard Windows controls; the settings file format is unchanged
+
+**Status: working.** Tested by the maintainer with foobar2000 2.26.4 x64 on Windows 10 (build 19045): installation from scratch (3.7.1 x64 build) and update to 3.7.2. The changes of 3.7.3 were tried by the maintainer in test builds. Other configurations have not been tested.
 
 ### AI usage disclosure
 

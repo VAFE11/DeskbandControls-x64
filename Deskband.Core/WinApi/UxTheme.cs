@@ -16,6 +16,9 @@ namespace Deskband.Core.WinApi
         [DllImport("uxtheme.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
         public static extern IntPtr OpenThemeData(IntPtr hWnd, String classList);
 
+        [DllImport("uxtheme.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        public static extern Int32 SetWindowTheme(IntPtr hWnd, String subAppName, String subIdList);
+
         [DllImport("uxtheme.dll", ExactSpelling = true)]
         public static extern Int32 CloseThemeData(IntPtr hTheme);
 

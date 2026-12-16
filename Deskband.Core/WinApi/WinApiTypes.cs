@@ -375,6 +375,8 @@ namespace Deskband.Core.WinApi
         public const int WM_DPICHANGED_AFTERPARENT = 0x02E3; // Win10 only
         public const int WM_SETTINGCHANGE = 0x001A;
 
+        public const uint GA_ROOT = 2;
+
         public struct COPYDATASTRUCT
         {
             public IntPtr dwData;

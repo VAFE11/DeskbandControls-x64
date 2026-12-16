@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Design;
 using System.Linq;
 using System.Text;
+using System.Windows.Forms.Design;
 using System.Windows.Forms.VisualStyles;
 
 namespace dcmFoobar2000.Configuration
@@ -24,7 +25,7 @@ namespace dcmFoobar2000.Configuration
             return Foobar2000Module.ModuleName;
         }
 
-        [Category("General"), DisplayName("Path to folder with foobar2000.exe")]
+        [Category("General"), DisplayName("Path to folder with foobar2000.exe"), Editor(typeof(FolderNameEditor), typeof(UITypeEditor))]
         public string PathToFoobar2000 { get; set; } = @"%PROGRAMFILES%\foobar2000";
 
         [DisplayName("Hide if not playing"), TypeConverter(typeof(YesNoBooleanConverter))]

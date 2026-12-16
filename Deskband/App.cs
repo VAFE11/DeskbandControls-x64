@@ -82,7 +82,7 @@ namespace Deskband
             {
                 if (_settingsForm == null)
                 {
-                    _settingsForm = new SettingsForm(_config, _sp, _console, _modules);
+                    _settingsForm = new SettingsForm(_config, _modules);
                     _settingsForm.OnApply += (s, e) => { ApplyConfiguration(); _config.Save(); };
                     _settingsForm.FormClosed += (s, e) => { _settingsForm = null; };
                 }
@@ -229,7 +229,9 @@ namespace Deskband
             var location = _moduleContainer.PointToClient(hms.Point.AsPoint());
             var delta = hms.MouseData;
             var module = GetModuleAtPoint(location);
-            module?.MouseWheel(delta);
+            if (module == null || !_moduleContainer.IsExposedAt(hms.Point.AsPoint())) return;
+
+            module.MouseWheel(delta);
         }
 
         private IModule _prevMousePointModule = null;
@@ -246,6 +248,10 @@ namespace Deskband
 
             var location = _moduleContainer.PointToClient(globalPoint);
             var module = GetModuleAtPoint(location);
+            if (module != null && !_moduleContainer.IsExposedAt(globalPoint))
+            {
+                module = null; // covered by another window
+            }
             if (module != _prevMousePointModule)
             {
                 _prevMousePointModule?.MousePointOut();

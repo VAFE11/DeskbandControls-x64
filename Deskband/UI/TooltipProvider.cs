@@ -52,6 +52,13 @@ namespace Deskband.UI
             {
                 if (_ti == null) return;
 
+                // Another window may have covered the controls during the delay
+                if (!_moduleContainer.IsExposedAt(Cursor.Position))
+                {
+                    DoHide();
+                    return;
+                }
+
                 _form.Show();
             }
         }
@@ -192,7 +199,8 @@ namespace Deskband.UI
                     mouseOverFrom = bounds.Contains(globalPoint);
                 }
 
-                _needToKeepOpen = mouseOverFrom || _ti != null && _moduleContainer.LocateModuleAtPoint(_moduleContainer.PointToClient(globalPoint)) == _moduleId;
+                _needToKeepOpen = mouseOverFrom || _ti != null && _moduleContainer.LocateModuleAtPoint(_moduleContainer.PointToClient(globalPoint)) == _moduleId
+                    && _moduleContainer.IsExposedAt(globalPoint);
             }
             if (!_needToKeepOpen)
             {
