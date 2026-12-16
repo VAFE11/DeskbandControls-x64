@@ -21,7 +21,7 @@ Changes are limited to what the x64 port requires:
 - default foobar2000 folder is now `%PROGRAMFILES%\foobar2000`
 - x64 packaging script and complete removal script
 
-**Status: experimental.** The x64 build compiles, but has not been validated in foobar2000 yet.
+**Status: working.** Tested by the maintainer with foobar2000 2.26.4 x64 on Windows 10 (build 19045), including an installation from scratch. Other configurations have not been tested.
 
 ### AI usage disclosure
 

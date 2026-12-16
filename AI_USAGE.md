@@ -43,16 +43,21 @@ Done by the AI assistant:
 
 - the complete solution builds in Release x64
 - the plugin also still builds in Release Win32
-- the removal script was run in simulation mode (`-WhatIf`) only
+- the removal script was run in simulation mode (`-WhatIf`)
 
-Not done yet:
+Done by the maintainer on 2026-12-16, with foobar2000 2.26.4 x64 on Windows 10 (build 19045):
 
-- loading and using the x64 component in foobar2000
+- removal of the previous 32-bit era installation with the removal script
 - installation from scratch with the x64 package
-- a real run of the removal script
+- use of the component in foobar2000, with no problem found
+
+Not done:
+
+- tests on other versions of Windows or foobar2000
+- use of the Win32 build made with the new SDK (it was only compiled)
 - an independent review of the code by a developer
 
-AI-generated code can contain errors, so treat this port as experimental until these points are completed. Problems can be reported in the issues of this repository.
+AI-generated code can contain errors. Problems can be reported in the issues of this repository.
 
 ## License
 
