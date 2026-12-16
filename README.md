@@ -27,7 +27,7 @@ Version 3.7.2 also updates Newtonsoft.Json to 13.0.4, which fixes [CVE-2024-2190
 
 ### AI usage disclosure
 
-The x64 port was written with the help of an AI assistant (Claude Code, by Anthropic). See [AI_USAGE.md](AI_USAGE.md) for what was generated, how it was checked and what was not.
+The x64 port was 100% written with the help of an AI assistant (Claude Code, by Anthropic). See [AI_USAGE.md](AI_USAGE.md) for what was generated, how it was checked and what was not.
 
 ---
 
